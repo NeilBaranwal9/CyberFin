@@ -48,6 +48,71 @@ def list_rings():
     return {"count": len(rings), "rings": rings}
 
 
+def _fetch_account_graph_meta(session: Any, acc_ids: Any) -> tuple[dict[str, float], dict[str, str], set[str]]:
+    if not acc_ids:
+        return {}, {}, set()
+    acc_rows = session.execute(select(Account).where(Account.account_id.in_(acc_ids))).scalars().all()
+    risk_map = {a.account_id: float(a.risk_score) for a in acc_rows}
+    status_map = {a.account_id: a.status for a in acc_rows}
+    confirmed = {
+        c[0]
+        for c in session.execute(select(Case.account_id).where(Case.account_id.in_(acc_ids), Case.status == "CONFIRMED_MULE")).all()
+    }
+    return risk_map, status_map, confirmed
+
+
+def _node_entity_type(nid: str, members: set[str]) -> str:
+    if nid in members:
+        return "ACCOUNT"
+    return "DEVICE" if nid.startswith("DEVICE::") else "IP"
+
+
+def build_ring_subgraph_payload(state: Any, ring_id: str) -> Optional[dict[str, Any]]:
+    with session_scope(state.engine) as session:
+        ring = session.get(MuleRing, ring_id)
+        if ring is None:
+            return None
+        members = set(_loads(ring.member_account_ids_json))
+        keep = members | {f"DEVICE::{d}" for d in _loads(ring.shared_devices_json)} | {f"IP::{ip}" for ip in _loads(ring.shared_ips_json)}
+        risk_map, status_map, confirmed = _fetch_account_graph_meta(session, members)
+
+    geng = state.graph_eng
+    nodes = [
+        {
+            "id": n,
+            "entity_type": _node_entity_type(n, members),
+            "risk_score": risk_map.get(n, 85.0 if n in geng.suspect_nodes else 50.0),
+            "status": status_map.get(n, "ACTIVE"),
+            "confirmed_mule": n in confirmed,
+            "is_suspect": n in geng.suspect_nodes,
+        }
+        for n in sorted(keep)
+        if n in geng.graph
+    ]
+    node_ids = {n["id"] for n in nodes}
+    edges = [
+        {"source": u, "target": v, "edge_type": d.get("edge_type", "LINK"), "amount": float(d.get("amount", 0.0))}
+        for u, v, d in geng.graph.edges(data=True)
+        if u in node_ids and v in node_ids
+    ]
+    cycles = [c for c in geng.detect_circular_cycles() if any(n in node_ids for n in c["nodes"])]
+    return {"ring_id": ring_id, "nodes": nodes, "edges": edges, "cycles": cycles}
+
+
+def enrich_ego_subgraph_payload(state: Any, payload: dict[str, Any]) -> dict[str, Any]:
+    acc_ids = [n["id"] for n in payload["nodes"] if n.get("entity_type") == "ACCOUNT"]
+    if not acc_ids:
+        return payload
+    with session_scope(state.engine) as session:
+        risk_map, status_map, confirmed = _fetch_account_graph_meta(session, acc_ids)
+    for n in payload["nodes"]:
+        if n.get("entity_type") == "ACCOUNT":
+            n["risk_score"] = risk_map.get(n["id"], 0.0)
+            n["status"] = status_map.get(n["id"], "ACTIVE")
+            n["confirmed_mule"] = n["id"] in confirmed
+    return payload
+
+
 @router.get("/graph/subgraph")
 def get_subgraph(
     account_id: Optional[str] = None,
@@ -59,72 +124,14 @@ def get_subgraph(
     if state.graph_eng is None:
         state.reload_artifacts_and_cache()
     assert state.graph_eng is not None
-
     if ring_id:
-        with session_scope(state.engine) as session:
-            ring = session.get(MuleRing, ring_id)
-            if ring is None:
-                raise HTTPException(status_code=404, detail=f"Ring {ring_id} not found")
-            members = set(_loads(ring.member_account_ids_json))
-            shared_devs = {f"DEVICE::{d}" for d in _loads(ring.shared_devices_json)}
-            shared_ips = {f"IP::{ip}" for ip in _loads(ring.shared_ips_json)}
-            keep = members | shared_devs | shared_ips
-            acc_rows = session.execute(select(Account).where(Account.account_id.in_(members))).scalars().all()
-            risk_map = {a.account_id: float(a.risk_score) for a in acc_rows}
-            status_map = {a.account_id: a.status for a in acc_rows}
-            confirmed = {
-                c[0]
-                for c in session.execute(
-                    select(Case.account_id).where(Case.account_id.in_(members), Case.status == "CONFIRMED_MULE")
-                ).all()
-            }
-        nodes = [
-            {
-                "id": n,
-                "entity_type": "ACCOUNT" if n in members else ("DEVICE" if n.startswith("DEVICE::") else "IP"),
-                "risk_score": risk_map.get(n, 85.0 if n in state.graph_eng.suspect_nodes else 50.0),
-                "status": status_map.get(n, "ACTIVE"),
-                "confirmed_mule": n in confirmed,
-                "is_suspect": n in state.graph_eng.suspect_nodes,
-            }
-            for n in sorted(keep)
-            if n in state.graph_eng.graph
-        ]
-        node_ids = {n["id"] for n in nodes}
-        edges = [
-            {
-                "source": u,
-                "target": v,
-                "edge_type": d.get("edge_type", "LINK"),
-                "amount": float(d.get("amount", 0.0)),
-            }
-            for u, v, d in state.graph_eng.graph.edges(data=True)
-            if u in node_ids and v in node_ids
-        ]
-        cycles = [c for c in state.graph_eng.detect_circular_cycles() if any(n in node_ids for n in c["nodes"])]
-        return {"ring_id": ring_id, "nodes": nodes, "edges": edges, "cycles": cycles}
-
+        res = build_ring_subgraph_payload(state, ring_id)
+        if res is None:
+            raise HTTPException(status_code=404, detail=f"Ring {ring_id} not found")
+        return res
     if not account_id:
         raise HTTPException(status_code=400, detail="Provide either account_id or ring_id")
-    payload = state.graph_eng.get_ego_subgraph_payload(account_id, hops=hops, max_nodes=max_nodes)
-    acc_ids = [n["id"] for n in payload["nodes"] if n.get("entity_type") == "ACCOUNT"]
-    if acc_ids:
-        with session_scope(state.engine) as session:
-            acc_rows = session.execute(select(Account).where(Account.account_id.in_(acc_ids))).scalars().all()
-            risk_map = {a.account_id: float(a.risk_score) for a in acc_rows}
-            status_map = {a.account_id: a.status for a in acc_rows}
-            confirmed = {
-                c[0]
-                for c in session.execute(
-                    select(Case.account_id).where(Case.account_id.in_(acc_ids), Case.status == "CONFIRMED_MULE")
-                ).all()
-            }
-        for n in payload["nodes"]:
-            if n.get("entity_type") == "ACCOUNT":
-                n["risk_score"] = risk_map.get(n["id"], 0.0)
-                n["status"] = status_map.get(n["id"], "ACTIVE")
-                n["confirmed_mule"] = n["id"] in confirmed
-    return payload
+    return enrich_ego_subgraph_payload(state, state.graph_eng.get_ego_subgraph_payload(account_id, hops=hops, max_nodes=max_nodes))
 
 
 @router.post("/rings/{ring_id}/ai-brief")

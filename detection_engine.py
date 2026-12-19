@@ -81,6 +81,26 @@ def _compute_ring_risk(accounts: List[str], shared_beneficiaries: List[str], acc
 class CyberFinDetector:
     """Hybrid detector with Neo4j support and automatic in-memory NetworkX fallback."""
 
+    def _connect_neo4j(self) -> None:
+        try:
+            driver = GraphDatabase.driver(self.uri, auth=(self.user, self.password), connection_timeout=1.5)
+            with driver.session(database=self.database) as session:
+                session.run("RETURN 1").single()
+            self.driver = driver
+            self.graph = Neo4jGraphView(driver, database=self.database)
+            self.backend_mode = "neo4j"
+        except (OSError, RuntimeError, ValueError) as exc:
+            logger.warning("Neo4j unavailable (%s); falling back to NetworkX.", type(exc).__name__)
+            self.driver, self.graph, self.backend_mode = None, nx.Graph(), "networkx"
+
+    def _init_gnn_optional(self) -> None:
+        try:
+            from gnn_risk_scorer import initialize_gnn_scorer
+            self.gnn_enabled = initialize_gnn_scorer(self.cyber_df, self.txn_df)
+        except (ImportError, OSError, RuntimeError, ValueError) as exc:
+            logger.debug("GNN scorer disabled: %s", exc)
+            self.gnn_enabled = False
+
     def __init__(
         self,
         cyber_df: pd.DataFrame,
@@ -90,63 +110,31 @@ class CyberFinDetector:
     ) -> None:
         self.cyber_df = cyber_df.copy()
         self.txn_df = txn_df.copy()
-        if "timestamp" in self.cyber_df.columns:
-            self.cyber_df["timestamp"] = pd.to_datetime(self.cyber_df["timestamp"], errors="coerce")
-        if "timestamp" in self.txn_df.columns:
-            self.txn_df["timestamp"] = pd.to_datetime(self.txn_df["timestamp"], errors="coerce")
-
-        self.reference_time: pd.Timestamp = (
-            pd.Timestamp(reference_time)
-            if reference_time is not None
-            else _compute_reference_time(self.cyber_df, self.txn_df)
-        )
-
+        for df in (self.cyber_df, self.txn_df):
+            if "timestamp" in df.columns:
+                df["timestamp"] = pd.to_datetime(df["timestamp"], errors="coerce")
+        self.reference_time: pd.Timestamp = pd.Timestamp(reference_time) if reference_time is not None else _compute_reference_time(self.cyber_df, self.txn_df)
         self._cyber_by_account: Dict[str, pd.DataFrame] = {}
         self._txn_by_account: Dict[str, pd.DataFrame] = {}
         self._all_accounts: List[str] = []
         self._reindex_dataframes()
 
-        env_use_neo4j = os.getenv("USE_NEO4J", "false").lower() == "true"
-        wants_neo4j = env_use_neo4j if use_neo4j is None else bool(use_neo4j)
-
+        wants_neo4j = (os.getenv("USE_NEO4J", "false").lower() == "true") if use_neo4j is None else bool(use_neo4j)
         self.uri = os.getenv("NEO4J_URI", "bolt://localhost:7687")
         self.user = os.getenv("NEO4J_USER", "neo4j")
         self.password = os.getenv("NEO4J_PASSWORD", "password")
         self.database = os.getenv("NEO4J_DATABASE", "neo4j")
-
         self.driver: Any = None
         self.backend_mode = "networkx"
         self.graph: Any = nx.Graph()
-
         if wants_neo4j and NEO4J_DRIVER_AVAILABLE:
-            try:
-                driver = GraphDatabase.driver(
-                    self.uri,
-                    auth=(self.user, self.password),
-                    connection_timeout=1.5,
-                )
-                with driver.session(database=self.database) as session:
-                    session.run("RETURN 1").single()
-                self.driver = driver
-                self.graph = Neo4jGraphView(driver, database=self.database)
-                self.backend_mode = "neo4j"
-            except Exception as exc:
-                logger.warning("Neo4j unavailable (%s); falling back to NetworkX.", type(exc).__name__)
-                self.driver = None
-                self.graph = nx.Graph()
-                self.backend_mode = "networkx"
+            self._connect_neo4j()
 
         self.risk_scores: Dict[str, float] = {}
         self._rings_cache: Optional[List[Dict[str, Any]]] = None
         self._flagged_cache: Dict[int, List[Dict[str, Any]]] = {}
-
         self.gnn_enabled = False
-        try:
-            from gnn_risk_scorer import initialize_gnn_scorer
-            self.gnn_enabled = initialize_gnn_scorer(self.cyber_df, self.txn_df)
-        except Exception as exc:
-            logger.debug("GNN scorer disabled: %s", exc)
-            self.gnn_enabled = False
+        self._init_gnn_optional()
 
     def _reindex_dataframes(self) -> None:
         self._cyber_by_account = (
@@ -188,87 +176,55 @@ class CyberFinDetector:
             "FOR (e:Entity) REQUIRE e.id IS UNIQUE"
         )
 
+    def _populate_neo4j_graph(self) -> None:
+        self._prepare_constraints()
+        self._run("MATCH (n:Entity) DETACH DELETE n")
+        cyber_rows = [
+            {"account_id": str(r.account_id), "device_id": f"DEV_{r.device}", "ip_id": f"IP_{r.ip}", "ts": r.timestamp.isoformat() if pd.notna(r.timestamp) else ""}
+            for r in self.cyber_df.itertuples(index=False)
+        ]
+        if cyber_rows:
+            self._run(
+                "UNWIND $rows AS row MERGE (a:Entity:Account {id: row.account_id}) MERGE (d:Entity:Device {id: row.device_id}) MERGE (i:Entity:IP {id: row.ip_id}) "
+                "MERGE (a)-[r1:LINKS {type: 'device'}]->(d) SET r1.last_seen = row.ts MERGE (a)-[r2:LINKS {type: 'ip'}]->(i) SET r2.last_seen = row.ts",
+                rows=cyber_rows,
+            )
+        txn_rows = [
+            {"account_id": str(r.account_id), "beneficiary": str(r.beneficiary), "amount": float(r.amount), "ts": r.timestamp.isoformat() if pd.notna(r.timestamp) else ""}
+            for r in self.txn_df.itertuples(index=False)
+        ]
+        if txn_rows:
+            self._run(
+                "UNWIND $rows AS row MERGE (a:Entity:Account {id: row.account_id}) MERGE (b:Entity:Beneficiary {id: row.beneficiary}) "
+                "MERGE (a)-[r:LINKS {type: 'transaction'}]->(b) ON CREATE SET r.last_amount = row.amount, r.last_ts = row.ts, r.txn_count = 1 "
+                "ON MATCH SET r.last_amount = row.amount, r.last_ts = row.ts, r.txn_count = coalesce(r.txn_count, 0) + 1",
+                rows=txn_rows,
+            )
+
+    def _populate_nx_graph(self) -> None:
+        graph = nx.Graph()
+        for r in self.cyber_df.itertuples(index=False):
+            acc, dev, ip = str(r.account_id), f"DEV_{r.device}", f"IP_{r.ip}"
+            graph.add_node(acc, node_type="Account")
+            graph.add_node(dev, node_type="Device")
+            graph.add_node(ip, node_type="IP")
+            graph.add_edge(acc, dev, edge_type="USES_DEVICE")
+            graph.add_edge(acc, ip, edge_type="ACCESSED_FROM")
+        for r in self.txn_df.itertuples(index=False):
+            acc, ben = str(r.account_id), str(r.beneficiary)
+            graph.add_node(acc, node_type="Account")
+            graph.add_node(ben, node_type="Beneficiary")
+            graph.add_edge(acc, ben, edge_type="SENT_TO", amount=float(r.amount), timestamp=str(r.timestamp))
+        self.graph = graph
+
     def build_graph(self) -> Dict[str, Any]:
         """Build graph connecting accounts, devices, IPs, and beneficiaries."""
         self._invalidate_caches()
-
         if self.backend_mode == "neo4j" and self.driver is not None:
-            self._prepare_constraints()
-            self._run("MATCH (n:Entity) DETACH DELETE n")
-            cyber_rows = [
-                {
-                    "account_id": str(row.account_id),
-                    "device_id": f"DEV_{row.device}",
-                    "ip_id": f"IP_{row.ip}",
-                    "ts": row.timestamp.isoformat() if pd.notna(row.timestamp) else "",
-                }
-                for row in self.cyber_df.itertuples(index=False)
-            ]
-            if cyber_rows:
-                self._run(
-                    """
-                    UNWIND $rows AS row
-                    MERGE (a:Entity:Account {id: row.account_id})
-                    MERGE (d:Entity:Device {id: row.device_id})
-                    MERGE (i:Entity:IP {id: row.ip_id})
-                    MERGE (a)-[r1:LINKS {type: 'device'}]->(d)
-                    SET r1.last_seen = row.ts
-                    MERGE (a)-[r2:LINKS {type: 'ip'}]->(i)
-                    SET r2.last_seen = row.ts
-                    """,
-                    rows=cyber_rows,
-                )
-            txn_rows = [
-                {
-                    "account_id": str(row.account_id),
-                    "beneficiary": str(row.beneficiary),
-                    "amount": float(row.amount),
-                    "ts": row.timestamp.isoformat() if pd.notna(row.timestamp) else "",
-                }
-                for row in self.txn_df.itertuples(index=False)
-            ]
-            if txn_rows:
-                self._run(
-                    """
-                    UNWIND $rows AS row
-                    MERGE (a:Entity:Account {id: row.account_id})
-                    MERGE (b:Entity:Beneficiary {id: row.beneficiary})
-                    MERGE (a)-[r:LINKS {type: 'transaction'}]->(b)
-                    ON CREATE SET r.last_amount = row.amount, r.last_ts = row.ts, r.txn_count = 1
-                    ON MATCH SET r.last_amount = row.amount, r.last_ts = row.ts, r.txn_count = coalesce(r.txn_count, 0) + 1
-                    """,
-                    rows=txn_rows,
-                )
+            self._populate_neo4j_graph()
         else:
-            graph = nx.Graph()
-            for row in self.cyber_df.itertuples(index=False):
-                acc = str(row.account_id)
-                dev = f"DEV_{row.device}"
-                ip = f"IP_{row.ip}"
-                graph.add_node(acc, node_type="Account")
-                graph.add_node(dev, node_type="Device")
-                graph.add_node(ip, node_type="IP")
-                graph.add_edge(acc, dev, edge_type="USES_DEVICE")
-                graph.add_edge(acc, ip, edge_type="ACCESSED_FROM")
-            for row in self.txn_df.itertuples(index=False):
-                acc = str(row.account_id)
-                ben = str(row.beneficiary)
-                graph.add_node(acc, node_type="Account")
-                graph.add_node(ben, node_type="Beneficiary")
-                graph.add_edge(
-                    acc,
-                    ben,
-                    edge_type="SENT_TO",
-                    amount=float(row.amount),
-                    timestamp=str(row.timestamp),
-                )
-            self.graph = graph
-
-        return {
-            "nodes": self.graph.number_of_nodes(),
-            "edges": self.graph.number_of_edges(),
-            "database": "Neo4j" if self.backend_mode == "neo4j" else "NetworkX (in-memory)",
-        }
+            self._populate_nx_graph()
+        return {"nodes": self.graph.number_of_nodes(), "edges": self.graph.number_of_edges(), "database": "Neo4j" if self.backend_mode == "neo4j" else "NetworkX (in-memory)"}
 
     def _resolve_ref_time(self, reference_time: Optional[datetime | pd.Timestamp]) -> pd.Timestamp:
         return pd.Timestamp(reference_time) if reference_time is not None else self.reference_time
@@ -283,27 +239,13 @@ class CyberFinDetector:
         account_df = self._cyber_by_account.get(str(account_id))
         if account_df is None or len(account_df) == 0:
             return []
-
         ref_ts = self._resolve_ref_time(reference_time)
-        start_ts = ref_ts - timedelta(minutes=time_window_minutes)
-        ts = account_df["timestamp"]
-        recent = account_df[(ts >= start_ts) & (ts <= ref_ts)]
+        recent = account_df[(account_df["timestamp"] >= ref_ts - timedelta(minutes=time_window_minutes)) & (account_df["timestamp"] <= ref_ts)]
         if len(recent) == 0:
             return []
-
         counts = recent["event_type"].value_counts()
-        flags: List[str] = []
-        if counts.get("malware_signal", 0) > 0:
-            flags.append("malware_detected")
-        if counts.get("new_device", 0) > 0:
-            flags.append("new_device")
-        if counts.get("foreign_ip", 0) > 0:
-            flags.append("foreign_ip")
-        if counts.get("password_reset", 0) > 0:
-            flags.append("password_reset")
-        if counts.get("login_fail", 0) >= 3:
-            flags.append("multiple_login_failures")
-        return flags
+        specs = (("malware_signal", 1, "malware_detected"), ("new_device", 1, "new_device"), ("foreign_ip", 1, "foreign_ip"), ("password_reset", 1, "password_reset"), ("login_fail", 3, "multiple_login_failures"))
+        return [flag for col, threshold, flag in specs if counts.get(col, 0) >= threshold]
 
     def detect_financial_velocity(
         self,
@@ -333,59 +275,48 @@ class CyberFinDetector:
             flags.append("high_total_volume")
         return flags
 
+    def _shared_beneficiaries(self, accounts: List[str]) -> List[str]:
+        ben_counts: Dict[str, int] = defaultdict(int)
+        for acc in accounts:
+            acc_txns = self._txn_by_account.get(acc)
+            if acc_txns is None or len(acc_txns) == 0:
+                continue
+            for ben in acc_txns["beneficiary"].astype(str).unique():
+                ben_counts[ben] += 1
+        return sorted(b for b, cnt in ben_counts.items() if cnt >= 2)
+
+    def _louvain_ring_source(self) -> nx.Graph:
+        if self.backend_mode != "neo4j" or self.driver is None:
+            return self.graph
+        graph = nx.Graph()
+        for row in self._run("MATCH (a:Entity:Account)-[r:LINKS]-(b:Entity) RETURN a.id AS a_id, b.id AS b_id"):
+            graph.add_edge(row["a_id"], row["b_id"])
+        return graph
+
     def detect_mule_rings(self, force_refresh: bool = False) -> List[Dict[str, Any]]:
         """Detect suspicious mule rings using deterministic Louvain community detection."""
         if not force_refresh and self._rings_cache is not None:
             return self._rings_cache
-
-        if self.backend_mode == "neo4j" and self.driver is not None:
-            graph = nx.Graph()
-            rows = self._run(
-                "MATCH (a:Entity:Account)-[r:LINKS]-(b:Entity) RETURN a.id AS a_id, b.id AS b_id"
-            )
-            for row in rows:
-                graph.add_edge(row["a_id"], row["b_id"])
-        else:
-            graph = self.graph
-
+        graph = self._louvain_ring_source()
         if graph.number_of_nodes() == 0:
             self._rings_cache = []
             return []
-
-        partition = community_louvain.best_partition(graph, random_state=42)
         comm_accounts: Dict[int, List[str]] = defaultdict(list)
-        for node, comm_id in partition.items():
+        for node, comm_id in community_louvain.best_partition(graph, random_state=42).items():
             if str(node).startswith("ACC_"):
                 comm_accounts[int(comm_id)].append(str(node))
-
         rings: List[Dict[str, Any]] = []
         for accounts in comm_accounts.values():
             if len(accounts) < 3:
                 continue
-            ben_counts: Dict[str, int] = defaultdict(int)
-            for acc in accounts:
-                acc_txns = self._txn_by_account.get(acc)
-                if acc_txns is None or len(acc_txns) == 0:
-                    continue
-                for ben in acc_txns["beneficiary"].astype(str).unique():
-                    ben_counts[ben] += 1
-            shared_bens = sorted(b for b, cnt in ben_counts.items() if cnt >= 2)
+            shared_bens = self._shared_beneficiaries(accounts)
             if not shared_bens:
                 continue
             sorted_accs = sorted(accounts)
-            rings.append(
-                {
-                    "accounts": sorted_accs,
-                    "shared_beneficiaries": shared_bens,
-                    "size": len(sorted_accs),
-                    "ring_risk_score": _compute_ring_risk(sorted_accs, shared_bens, self.calculate_risk_score),
-                }
-            )
-
+            rings.append({"accounts": sorted_accs, "shared_beneficiaries": shared_bens, "size": len(sorted_accs), "ring_risk_score": _compute_ring_risk(sorted_accs, shared_bens, self.calculate_risk_score)})
         rings.sort(key=lambda r: (-r["ring_risk_score"], -r["size"], r["accounts"][0]))
         for idx, ring in enumerate(rings):
             ring["ring_id"] = idx
-
         self._rings_cache = rings
         return rings
 

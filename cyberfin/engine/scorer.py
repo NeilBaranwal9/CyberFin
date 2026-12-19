@@ -145,106 +145,106 @@ class HybridRiskScorer:
         }
 
 
-def score_and_persist_ecosystem(
-    engine: Optional[Engine] = None,
-    lgbm_path: str | Path = DEFAULT_LGBM_PATH,
-    gnn_path: str | Path = DEFAULT_GNN_PATH,
-) -> Dict[str, Any]:
-    """Run full 4-layer scoring, ring/cycle detection, and persist results into `data/cyberfin.db`."""
-    target = engine or get_engine()
-    frames = load_ecosystem_frames(target)
-    ctx = FeatureContext(frames)
-    graph_eng = HeterogeneousGraphEngine(frames)
-    g_metrics = graph_eng.compute_account_metrics()
-    rings = graph_eng.detect_mule_rings()
-    cycles = graph_eng.detect_circular_cycles()
-    scorer = HybridRiskScorer(lgbm_path=lgbm_path, gnn_path=gnn_path)
+def _compute_gnn_probs_map(
+    scorer: HybridRiskScorer,
+    ctx: FeatureContext,
+    graph_eng: HeterogeneousGraphEngine,
+    g_metrics: Dict[str, Dict[str, float]],
+    acc_ids: List[str],
+) -> Dict[str, float]:
+    if scorer.gnn_model is None or scorer.gnn_artifact is None or not acc_ids:
+        return {}
+    node_to_idx = {aid: i for i, aid in enumerate(acc_ids)}
+    zero_g = {c: 0.0 for c in GRAPH_FEATURE_COLUMNS}
+    x_rows = [
+        [float({**ctx.extract_latest_account_features(aid), **g_metrics.get(aid, zero_g)}.get(c, 0.0)) for c in GNN_FEATURE_COLUMNS]
+        for aid in acc_ids
+    ]
+    x_mat = np.nan_to_num(np.asarray(x_rows, dtype=np.float32), nan=0.0, posinf=0.0, neginf=0.0)
+    probs = predict_gnn_probabilities(scorer.gnn_model, scorer.gnn_artifact, GNN_FEATURE_COLUMNS, x_mat, graph_eng.account_edge_index(node_to_idx))
+    return {aid: float(probs[i]) for i, aid in enumerate(acc_ids)}
 
-    acc_ids = list(graph_eng.account_ids)
-    gnn_probs_map: Dict[str, float] = {}
-    if scorer.gnn_model is not None and scorer.gnn_artifact is not None and acc_ids:
-        node_to_idx = {aid: i for i, aid in enumerate(acc_ids)}
-        x_rows = []
-        for aid in acc_ids:
-            f1 = ctx.extract_latest_account_features(aid)
-            gm = g_metrics.get(aid, {c: 0.0 for c in GRAPH_FEATURE_COLUMNS})
-            merged = {**f1, **gm}
-            x_rows.append([float(merged.get(c, 0.0)) for c in GNN_FEATURE_COLUMNS])
-        x_mat = np.nan_to_num(np.asarray(x_rows, dtype=np.float32), nan=0.0, posinf=0.0, neginf=0.0)
-        probs = predict_gnn_probabilities(
-            scorer.gnn_model,
-            scorer.gnn_artifact,
-            GNN_FEATURE_COLUMNS,
-            x_mat,
-            graph_eng.account_edge_index(node_to_idx),
-        )
-        gnn_probs_map = {aid: float(probs[i]) for i, aid in enumerate(acc_ids)}
 
-    now = datetime.now(timezone.utc)
+def _build_ring_rows(rings: List[Dict[str, Any]], now: datetime) -> Tuple[List[Dict[str, Any]], Dict[str, str]]:
     acc_to_ring: Dict[str, str] = {}
     ring_rows: List[Dict[str, Any]] = []
     for r in rings:
-        ring_rows.append(
-            {
-                "ring_id": r["ring_id"],
-                "detection_method": r["detection_method"],
-                "member_account_ids_json": json.dumps(r["member_account_ids"]),
-                "shared_devices_json": json.dumps(r["shared_devices"]),
-                "shared_ips_json": json.dumps(r["shared_ips"]),
-                "total_volume": float(r["total_volume"]),
-                "ring_risk_score": float(r["ring_risk_score"]),
-                "detected_at": now,
-            }
-        )
+        ring_rows.append({
+            "ring_id": r["ring_id"],
+            "detection_method": r["detection_method"],
+            "member_account_ids_json": json.dumps(r["member_account_ids"]),
+            "shared_devices_json": json.dumps(r["shared_devices"]),
+            "shared_ips_json": json.dumps(r["shared_ips"]),
+            "total_volume": float(r["total_volume"]),
+            "ring_risk_score": float(r["ring_risk_score"]),
+            "detected_at": now,
+        })
         for m in r["member_account_ids"]:
             acc_to_ring[m] = r["ring_id"]
+    return ring_rows, acc_to_ring
 
-    assessments: List[Dict[str, Any]] = []
-    cases: List[Dict[str, Any]] = []
-    scored_results: List[Dict[str, Any]] = []
+
+def _score_accounts_batch(
+    scorer: HybridRiskScorer,
+    ctx: FeatureContext,
+    g_metrics: Dict[str, Dict[str, float]],
+    acc_ids: List[str],
+    gnn_probs_map: Dict[str, float],
+    acc_to_ring: Dict[str, str],
+    now: datetime,
+) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]], List[Dict[str, Any]]]:
+    zero_g = {c: 0.0 for c in GRAPH_FEATURE_COLUMNS}
+    scored_results, assessments, cases = [], [], []
     for aid in acc_ids:
-        f1 = ctx.extract_latest_account_features(aid)
-        gm = g_metrics.get(aid, {c: 0.0 for c in GRAPH_FEATURE_COLUMNS})
         res = scorer.score_feature_vector(
             entity_id=aid,
-            features={**f1, **gm},
+            features={**ctx.extract_latest_account_features(aid), **g_metrics.get(aid, zero_g)},
             entity_type="ACCOUNT",
             gnn_probability=gnn_probs_map.get(aid, 0.0),
         )
         scored_results.append(res)
-        assessments.append(
-            {
-                "assessment_id": f"RA_{aid}_{uuid4().hex[:8].upper()}",
-                "entity_type": "ACCOUNT",
-                "entity_id": aid,
-                "final_risk_score": res["final_risk_score"],
-                "rule_score": res["rule_score"],
-                "graph_score": res["graph_score"],
-                "ml_probability": res["ml_probability"],
-                "triggered_rules_json": json.dumps(res["triggered_rules"]),
-                "shap_contributions_json": json.dumps(res["shap_contributions"]),
-                "latency_ms": res["latency_ms"],
-                "model_version": res["model_version"],
-                "created_at": now,
-            }
-        )
+        assessments.append({
+            "assessment_id": f"RA_{aid}_{uuid4().hex[:8].upper()}",
+            "entity_type": "ACCOUNT",
+            "entity_id": aid,
+            "final_risk_score": res["final_risk_score"],
+            "rule_score": res["rule_score"],
+            "graph_score": res["graph_score"],
+            "ml_probability": res["ml_probability"],
+            "triggered_rules_json": json.dumps(res["triggered_rules"]),
+            "shap_contributions_json": json.dumps(res["shap_contributions"]),
+            "latency_ms": res["latency_ms"],
+            "model_version": res["model_version"],
+            "created_at": now,
+        })
         if res["final_risk_score"] >= 55.0:
-            cases.append(
-                {
-                    "case_id": f"CASE_{aid}",
-                    "account_id": aid,
-                    "ring_id": acc_to_ring.get(aid),
-                    "priority": "CRITICAL" if res["final_risk_score"] >= 75.0 else "HIGH",
-                    "status": "OPEN",
-                    "assigned_analyst": None,
-                    "analyst_notes": f"Auto-opened by {res['model_version']} (decision={res['decision']}).",
-                    "ai_brief_json": None,
-                    "sla_due_at": now + timedelta(hours=12 if res["final_risk_score"] >= 75.0 else 48),
-                    "created_at": now,
-                    "updated_at": now,
-                }
-            )
+            is_crit = res["final_risk_score"] >= 75.0
+            cases.append({
+                "case_id": f"CASE_{aid}",
+                "account_id": aid,
+                "ring_id": acc_to_ring.get(aid),
+                "priority": "CRITICAL" if is_crit else "HIGH",
+                "status": "OPEN",
+                "assigned_analyst": None,
+                "analyst_notes": f"Auto-opened by {res['model_version']} (decision={res['decision']}).",
+                "ai_brief_json": None,
+                "sla_due_at": now + timedelta(hours=12 if is_crit else 48),
+                "created_at": now,
+                "updated_at": now,
+            })
+    return scored_results, assessments, cases
 
+
+def _persist_scoring_results(
+    target: Engine,
+    ring_rows: List[Dict[str, Any]],
+    assessments: List[Dict[str, Any]],
+    cases: List[Dict[str, Any]],
+    scored_results: List[Dict[str, Any]],
+    model_version: str,
+    cycles_count: int,
+    now: datetime,
+) -> None:
     with session_scope(target) as session:
         session.execute(delete(Case))
         session.execute(delete(MuleRing))
@@ -259,24 +259,35 @@ def score_and_persist_ecosystem(
             obj = session.get(Account, res["entity_id"])
             if obj is not None:
                 obj.risk_score = res["final_risk_score"]
-        session.add(
-            AuditLog(
-                log_id=f"LOG_P3_{uuid4().hex[:12].upper()}",
-                actor="ml_pipeline",
-                action="PHASE3_PIPELINE_COMPLETE",
-                target_id=scorer.model_version,
-                details_json=json.dumps(
-                    {
-                        "accounts_scored": len(scored_results),
-                        "rings_detected": len(ring_rows),
-                        "cycles_detected": len(cycles),
-                        "cases_opened": len(cases),
-                    }
-                ),
-                created_at=now,
-            )
-        )
+        session.add(AuditLog(
+            log_id=f"LOG_P3_{uuid4().hex[:12].upper()}",
+            actor="ml_pipeline",
+            action="PHASE3_PIPELINE_COMPLETE",
+            target_id=model_version,
+            details_json=json.dumps({"accounts_scored": len(scored_results), "rings_detected": len(ring_rows), "cycles_detected": cycles_count, "cases_opened": len(cases)}),
+            created_at=now,
+        ))
 
+
+def score_and_persist_ecosystem(
+    engine: Optional[Engine] = None,
+    lgbm_path: str | Path = DEFAULT_LGBM_PATH,
+    gnn_path: str | Path = DEFAULT_GNN_PATH,
+) -> Dict[str, Any]:
+    """Run full 4-layer scoring, ring/cycle detection, and persist results into `data/cyberfin.db`."""
+    target = engine or get_engine()
+    frames = load_ecosystem_frames(target)
+    ctx = FeatureContext(frames)
+    graph_eng = HeterogeneousGraphEngine(frames)
+    g_metrics = graph_eng.compute_account_metrics()
+    rings, cycles = graph_eng.detect_mule_rings(), graph_eng.detect_circular_cycles()
+    scorer = HybridRiskScorer(lgbm_path=lgbm_path, gnn_path=gnn_path)
+    acc_ids = list(graph_eng.account_ids)
+    now = datetime.now(timezone.utc)
+    gnn_probs_map = _compute_gnn_probs_map(scorer, ctx, graph_eng, g_metrics, acc_ids)
+    ring_rows, acc_to_ring = _build_ring_rows(rings, now)
+    scored_results, assessments, cases = _score_accounts_batch(scorer, ctx, g_metrics, acc_ids, gnn_probs_map, acc_to_ring, now)
+    _persist_scoring_results(target, ring_rows, assessments, cases, scored_results, scorer.model_version, len(cycles), now)
     top_scored = sorted(scored_results, key=lambda x: -x["final_risk_score"])
     return {
         "model_version": scorer.model_version,

@@ -56,6 +56,17 @@ def assert_no_leakage(columns: Sequence[str]) -> None:
         raise ValueError(f"ANTI-LEAKAGE VIOLATION: banned columns present in feature matrix: {bad}")
 
 
+def _latest_activity_anchor(ctx: FeatureContext, aid: str, cutoff_val: float) -> float:
+    cands: List[float] = []
+    for ts_map in (ctx._ev_ts, ctx._in_ts, ctx._out_ts):
+        ts_list = ts_map.get(aid, [])
+        if ts_list:
+            idx = int(np.searchsorted(ts_list, cutoff_val, side="right")) - 1
+            if idx >= 0:
+                cands.append(ts_list[idx])
+    return max(cands) if cands else cutoff_val
+
+
 def _build_node_matrix(
     ctx: FeatureContext,
     graph_eng: HeterogeneousGraphEngine,
@@ -64,37 +75,13 @@ def _build_node_matrix(
     account_ids = list(graph_eng.account_ids)
     g_metrics = graph_eng.compute_account_metrics()
     cutoff_ep = cutoff_ts.to_pydatetime()
-    cutoff_ep = cutoff_ep if cutoff_ep.tzinfo else cutoff_ep.replace(tzinfo=timezone.utc)
-    cutoff_val = cutoff_ep.timestamp()
-
-    rows: List[List[float]] = []
+    cutoff_val = (cutoff_ep if cutoff_ep.tzinfo else cutoff_ep.replace(tzinfo=timezone.utc)).timestamp()
+    zero_g = {c: 0.0 for c in GRAPH_FEATURE_COLUMNS}
+    rows = []
     for aid in account_ids:
-        # Anchor each account to its latest activity strictly <= cutoff_ts so active burst
-        # signals inside the split window aren't washed out by trailing quiet hours.
-        cands: List[float] = []
-        ev_list = ctx._ev_ts.get(aid, [])
-        if ev_list:
-            idx = int(np.searchsorted(ev_list, cutoff_val, side="right")) - 1
-            if idx >= 0:
-                cands.append(ev_list[idx])
-        in_list = ctx._in_ts.get(aid, [])
-        if in_list:
-            idx = int(np.searchsorted(in_list, cutoff_val, side="right")) - 1
-            if idx >= 0:
-                cands.append(in_list[idx])
-        out_list = ctx._out_ts.get(aid, [])
-        if out_list:
-            idx = int(np.searchsorted(out_list, cutoff_val, side="right")) - 1
-            if idx >= 0:
-                cands.append(out_list[idx])
-        anchor = max(cands) if cands else cutoff_val
-        f1 = ctx.extract_account_features(aid, anchor)
-        gm = g_metrics.get(aid, {c: 0.0 for c in GRAPH_FEATURE_COLUMNS})
-        merged = {**f1, **gm}
+        merged = {**ctx.extract_account_features(aid, _latest_activity_anchor(ctx, aid, cutoff_val)), **g_metrics.get(aid, zero_g)}
         rows.append([float(merged.get(col, 0.0)) for col in GNN_FEATURE_COLUMNS])
-    mat = np.asarray(rows, dtype=np.float32)
-    mat = np.nan_to_num(mat, nan=0.0, posinf=0.0, neginf=0.0)
-    return account_ids, mat, g_metrics
+    return account_ids, np.nan_to_num(np.asarray(rows, dtype=np.float32), nan=0.0, posinf=0.0, neginf=0.0), g_metrics
 
 
 def _precision_at_top_pct(y_true: np.ndarray, y_score: np.ndarray, pct: float = 0.05) -> float:
@@ -177,100 +164,33 @@ def _calibrate_probs(raw_prob: np.ndarray, calibrator: LogisticRegression) -> np
     return np.clip(calibrator.predict_proba(logits)[:, 1], 0.0, 1.0)
 
 
-def train_pipeline(
-    engine: Optional[Engine] = None,
-    lgbm_path: str | Path = DEFAULT_LGBM_PATH,
-    gnn_path: str | Path = DEFAULT_GNN_PATH,
-    metrics_path: str | Path = DEFAULT_METRICS_PATH,
-    model_version: Optional[str] = None,
-    analyst_feedback: Optional[Dict[str, int]] = None,
-) -> Dict[str, Any]:
-    """Train inductive GraphSAGE + calibrated LightGBM strictly chronologically with zero leakage."""
-    frames = load_ecosystem_frames(engine or get_engine())
-    accounts_df = frames["accounts"]
-    txns_df = frames["transactions"].copy()
-    if len(txns_df) < 50:
-        raise ValueError("Insufficient transactions to train CyberFin ML pipeline.")
-
-    txns_df["timestamp"] = pd.to_datetime(txns_df["timestamp"])
-    txns_df = txns_df.sort_values(["timestamp", "tx_id"]).reset_index(drop=True)
-
-    # Optional analyst feedback override (CONFIRMED_MULE=1, FALSE_POSITIVE=0)
+def _build_label_maps(accounts_df: pd.DataFrame, analyst_feedback: Optional[Dict[str, int]]) -> Tuple[Dict[str, bool], Dict[str, str]]:
     mule_map = {str(r.account_id): bool(r.is_ground_truth_mule) for r in accounts_df.itertuples(index=False)}
-    if analyst_feedback:
-        for aid, lbl in analyst_feedback.items():
-            mule_map[str(aid)] = bool(int(lbl) == 1)
+    for aid, lbl in (analyst_feedback or {}).items():
+        mule_map[str(aid)] = bool(int(lbl) == 1)
     typology_map = {str(r.account_id): str(r.ground_truth_typology) for r in accounts_df.itertuples(index=False)}
+    return mule_map, typology_map
 
+
+def _chronological_splits(txns_df: pd.DataFrame) -> Tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.Timestamp, pd.Timestamp, pd.Timestamp]:
     n = len(txns_df)
-    i70 = int(n * 0.70)
-    i85 = int(n * 0.85)
-    t70 = pd.Timestamp(txns_df["timestamp"].iloc[i70])
-    t85 = pd.Timestamp(txns_df["timestamp"].iloc[i85])
+    t70 = pd.Timestamp(txns_df["timestamp"].iloc[int(n * 0.70)])
+    t85 = pd.Timestamp(txns_df["timestamp"].iloc[int(n * 0.85)])
     t_end = pd.Timestamp(txns_df["timestamp"].iloc[-1])
-
     train_tx = txns_df[txns_df["timestamp"] <= t70].copy()
     val_tx = txns_df[(txns_df["timestamp"] > t70) & (txns_df["timestamp"] <= t85)].copy()
     test_tx = txns_df[txns_df["timestamp"] > t85].copy()
-
     assert train_tx["timestamp"].max() <= val_tx["timestamp"].min()
     assert val_tx["timestamp"].max() <= test_tx["timestamp"].min()
+    return train_tx, val_tx, test_tx, t70, t85, t_end
 
-    # Build strict point-in-time feature context + separate split graphs.
-    # Disable static account status flags so post-cutoff freezes never leak backward into history.
-    ctx = FeatureContext(frames)
-    g_train = HeterogeneousGraphEngine(frames, cutoff_ts=t70, include_frozen_status=False)
-    g_val = HeterogeneousGraphEngine(frames, cutoff_ts=t85, include_frozen_status=False)
-    g_test = HeterogeneousGraphEngine(frames, cutoff_ts=t_end, include_frozen_status=False)
 
-    acc_ids, x_tr_nodes, gm_train = _build_node_matrix(ctx, g_train, t70)
-    _, x_va_nodes, gm_val = _build_node_matrix(ctx, g_val, t85)
-    _, x_te_nodes, gm_test = _build_node_matrix(ctx, g_test, t_end)
-
-    node_to_idx = {aid: i for i, aid in enumerate(acc_ids)}
-    y_nodes = np.asarray([1 if mule_map.get(a, False) else 0 for a in acc_ids], dtype=np.int32)
-
-    train_active = set(train_tx["sender_id"].astype(str)) | set(train_tx["receiver_id"].astype(str))
-    val_active = set(val_tx["sender_id"].astype(str)) | set(val_tx["receiver_id"].astype(str))
-    test_active = set(test_tx["sender_id"].astype(str)) | set(test_tx["receiver_id"].astype(str))
-
-    tr_mask = np.asarray([a in train_active for a in acc_ids], dtype=bool)
-    va_mask = np.asarray([a in val_active for a in acc_ids], dtype=bool)
-    te_mask = np.asarray([a in test_active for a in acc_ids], dtype=bool)
-
-    gnn_out = train_graphsage_inductive(
-        feature_columns=GNN_FEATURE_COLUMNS,
-        x_train=x_tr_nodes,
-        edges_train=g_train.account_edge_index(node_to_idx),
-        y_train=y_nodes,
-        train_mask=tr_mask,
-        x_val=x_va_nodes,
-        edges_val=g_val.account_edge_index(node_to_idx),
-        y_val=y_nodes,
-        val_mask=va_mask,
-        x_test=x_te_nodes,
-        edges_test=g_test.account_edge_index(node_to_idx),
-        y_test=y_nodes,
-        test_mask=te_mask,
-        checkpoint_path=gnn_path,
-    )
-
-    gnn_tr_map = {aid: float(gnn_out["train_probs"][i]) for i, aid in enumerate(acc_ids)}
-    gnn_va_map = {aid: float(gnn_out["val_probs"][i]) for i, aid in enumerate(acc_ids)}
-    gnn_te_map = {aid: float(gnn_out["test_probs"][i]) for i, aid in enumerate(acc_ids)}
-
-    df_train = _extract_tx_features(train_tx, ctx, gm_train, gnn_tr_map, mule_map, typology_map)
-    df_val = _extract_tx_features(val_tx, ctx, gm_val, gnn_va_map, mule_map, typology_map)
-    df_test = _extract_tx_features(test_tx, ctx, gm_test, gnn_te_map, mule_map, typology_map)
-
-    assert_no_leakage(MODEL_FEATURE_COLUMNS)
-    X_train = df_train[MODEL_FEATURE_COLUMNS].astype(float)
-    y_train = df_train["_label"].astype(int).to_numpy()
-    X_val = df_val[MODEL_FEATURE_COLUMNS].astype(float)
-    y_val = df_val["_label"].astype(int).to_numpy()
-    X_test = df_test[MODEL_FEATURE_COLUMNS].astype(float)
-    y_test = df_test["_label"].astype(int).to_numpy()
-
+def _fit_and_calibrate_lgbm(
+    X_train: pd.DataFrame,
+    y_train: np.ndarray,
+    X_val: pd.DataFrame,
+    y_val: np.ndarray,
+) -> Tuple[lgb.LGBMClassifier, LogisticRegression, np.ndarray, float]:
     model = lgb.LGBMClassifier(
         n_estimators=260,
         learning_rate=0.04,
@@ -282,88 +202,90 @@ def train_pipeline(
         random_state=42,
         verbosity=-1,
     )
-    model.fit(
-        X_train,
-        y_train,
-        eval_set=[(X_val, y_val)],
-        callbacks=[lgb.early_stopping(stopping_rounds=30, verbose=False)],
-    )
-
-    # Regularized Platt calibration on bounded validation log-odds prevents degenerate steep slopes
+    model.fit(X_train, y_train, eval_set=[(X_val, y_val)], callbacks=[lgb.early_stopping(stopping_rounds=30, verbose=False)])
     val_raw = np.clip(model.predict_proba(X_val)[:, 1], 1e-4, 1.0 - 1e-4)
     val_logits = np.clip(np.log(val_raw / (1.0 - val_raw)), -8.0, 8.0).reshape(-1, 1)
     calibrator = LogisticRegression(C=0.25, random_state=42)
     calibrator.fit(val_logits, y_val)
-
     val_cal = _calibrate_probs(val_raw, calibrator)
-    test_raw = model.predict_proba(X_test)[:, 1]
-    test_cal = _calibrate_probs(test_raw, calibrator)
-
-    # Pick decision threshold maximizing F1 on validation split (never tune on test!)
     prec_v, rec_v, thresh_v = precision_recall_curve(y_val, val_cal)
     f1_v = 2 * prec_v[:-1] * rec_v[:-1] / np.maximum(prec_v[:-1] + rec_v[:-1], 1e-9)
     best_thresh = float(thresh_v[int(np.argmax(f1_v))]) if len(f1_v) else 0.5
-    best_thresh = max(0.15, min(0.85, best_thresh))
+    return model, calibrator, val_cal, max(0.15, min(0.85, best_thresh))
 
-    y_pred = (test_cal >= best_thresh).astype(int)
-    cm = confusion_matrix(y_test, y_pred).tolist()
-    roc_auc = float(roc_auc_score(y_test, test_cal))
-    pr_auc = float(average_precision_score(y_test, test_cal))
-    f1 = float(f1_score(y_test, y_pred, zero_division=0))
-    p_top5 = _precision_at_top_pct(y_test, test_cal, 0.05)
-    r_1fpr = _recall_at_fpr(y_test, test_cal, 0.01)
 
-    # Hard-negative FPR comparison (Rule-Only vs Hybrid ML on pure Hard-Negative benign txns in TEST)
+def _evaluate_hard_negatives(df_test: pd.DataFrame, test_cal: np.ndarray) -> Tuple[np.ndarray, float, float, float]:
     hn_mask = df_test["_is_hard_negative"].to_numpy() == 1
     rule_hn_scores = df_test["_rule_score"].to_numpy()[hn_mask]
-    rule_only_hn_fpr = float((rule_hn_scores >= 22.0).mean()) if hn_mask.any() else 0.0
-    rule_only_hn_fpr_at50 = float((rule_hn_scores >= 50.0).mean()) if hn_mask.any() else 0.0
-    # Also evaluate decoupled 4-layer hybrid score FPR on Hard Negatives in TEST
-    gnn_te_col = df_test["gnn_probability"].to_numpy()
+    rule_fpr = float((rule_hn_scores >= 22.0).mean()) if hn_mask.any() else 0.0
+    rule_fpr_50 = float((rule_hn_scores >= 50.0).mean()) if hn_mask.any() else 0.0
     graph_hn_score = np.minimum(
         100.0,
-        gnn_te_col[hn_mask] * 75.0
+        df_test["gnn_probability"].to_numpy()[hn_mask] * 75.0
         + 25.0 * (df_test["cycle_participation_flag"].to_numpy()[hn_mask] >= 1.0)
         + 20.0 * (df_test["shared_device_cluster_size"].to_numpy()[hn_mask] >= 4.0)
         + 18.0 * (df_test["min_hops_to_suspect_or_frozen"].to_numpy()[hn_mask] <= 1.0),
     )
     hybrid_hn_score = 0.20 * rule_hn_scores + 0.25 * graph_hn_score + 0.55 * (test_cal[hn_mask] * 100.0)
-    hybrid_hn_fpr = float((hybrid_hn_score >= 55.0).mean()) if hn_mask.any() else 0.0
+    hybrid_fpr = float((hybrid_hn_score >= 55.0).mean()) if hn_mask.any() else 0.0
+    return hn_mask, rule_fpr, rule_fpr_50, hybrid_fpr
 
-    # Also report strictly unseen-account test metrics (excluding repeat mule accounts seen in train_tx)
-    train_positive_accounts = {
-        str(r.sender_id)
-        for r in train_tx.itertuples(index=False)
-        if mule_map.get(str(r.sender_id), False)
-    } | {
-        str(r.receiver_id)
-        for r in train_tx.itertuples(index=False)
-        if mule_map.get(str(r.receiver_id), False)
+
+def _evaluate_unseen_accounts(
+    train_tx: pd.DataFrame,
+    test_tx: pd.DataFrame,
+    mule_map: Dict[str, bool],
+    y_test: np.ndarray,
+    test_cal: np.ndarray,
+) -> Tuple[np.ndarray, Optional[float], Optional[float]]:
+    train_pos_accs = {str(r.sender_id) for r in train_tx.itertuples(index=False) if mule_map.get(str(r.sender_id), False)} | {
+        str(r.receiver_id) for r in train_tx.itertuples(index=False) if mule_map.get(str(r.receiver_id), False)
     }
-    unseen_mask = np.asarray(
-        [
-            (str(r.sender_id) not in train_positive_accounts) and (str(r.receiver_id) not in train_positive_accounts)
-            for r in test_tx.itertuples(index=False)
-        ],
+    mask = np.asarray(
+        [(str(r.sender_id) not in train_pos_accs) and (str(r.receiver_id) not in train_pos_accs) for r in test_tx.itertuples(index=False)],
         dtype=bool,
     )
-    unseen_roc = float(roc_auc_score(y_test[unseen_mask], test_cal[unseen_mask])) if len(np.unique(y_test[unseen_mask])) >= 2 else None
-    unseen_pr = float(average_precision_score(y_test[unseen_mask], test_cal[unseen_mask])) if len(np.unique(y_test[unseen_mask])) >= 2 else None
+    if len(np.unique(y_test[mask])) < 2:
+        return mask, None, None
+    return mask, float(roc_auc_score(y_test[mask], test_cal[mask])), float(average_precision_score(y_test[mask], test_cal[mask]))
 
-    # Curves for Phase 5 Plotly diagnostics
-    fpr_arr, tpr_arr, _ = roc_curve(y_test, test_cal)
-    pr_p, pr_r, _ = precision_recall_curve(y_test, test_cal)
 
-    importances = {
-        col: float(imp)
-        for col, imp in sorted(
-            zip(MODEL_FEATURE_COLUMNS, model.feature_importances_),
-            key=lambda kv: -kv[1],
-        )
-    }
+def _train_gnn_stage(
+    ctx: FeatureContext,
+    frames: Dict[str, pd.DataFrame],
+    train_tx: pd.DataFrame,
+    val_tx: pd.DataFrame,
+    test_tx: pd.DataFrame,
+    t70: pd.Timestamp,
+    t85: pd.Timestamp,
+    t_end: pd.Timestamp,
+    mule_map: Dict[str, bool],
+    gnn_path: str | Path,
+) -> Tuple[HeterogeneousGraphEngine, Dict[str, Any], Dict[str, Dict[str, float]], Dict[str, Dict[str, float]], Dict[str, Dict[str, float]], Dict[str, float], Dict[str, float], Dict[str, float]]:
+    g_train = HeterogeneousGraphEngine(frames, cutoff_ts=t70, include_frozen_status=False)
+    g_val = HeterogeneousGraphEngine(frames, cutoff_ts=t85, include_frozen_status=False)
+    g_test = HeterogeneousGraphEngine(frames, cutoff_ts=t_end, include_frozen_status=False)
+    acc_ids, x_tr_nodes, gm_train = _build_node_matrix(ctx, g_train, t70)
+    _, x_va_nodes, gm_val = _build_node_matrix(ctx, g_val, t85)
+    _, x_te_nodes, gm_test = _build_node_matrix(ctx, g_test, t_end)
+    node_to_idx = {aid: i for i, aid in enumerate(acc_ids)}
+    y_nodes = np.asarray([1 if mule_map.get(a, False) else 0 for a in acc_ids], dtype=np.int32)
+    masks = [
+        np.asarray([a in (set(df["sender_id"].astype(str)) | set(df["receiver_id"].astype(str))) for a in acc_ids], dtype=bool)
+        for df in (train_tx, val_tx, test_tx)
+    ]
+    gnn_out = train_graphsage_inductive(
+        feature_columns=GNN_FEATURE_COLUMNS,
+        x_train=x_tr_nodes, edges_train=g_train.account_edge_index(node_to_idx), y_train=y_nodes, train_mask=masks[0],
+        x_val=x_va_nodes, edges_val=g_val.account_edge_index(node_to_idx), y_val=y_nodes, val_mask=masks[1],
+        x_test=x_te_nodes, edges_test=g_test.account_edge_index(node_to_idx), y_test=y_nodes, test_mask=masks[2],
+        checkpoint_path=gnn_path,
+    )
+    prob_maps = [{aid: float(gnn_out[k][i]) for i, aid in enumerate(acc_ids)} for k in ("train_probs", "val_probs", "test_probs")]
+    return g_test, gnn_out, gm_train, gm_val, gm_test, prob_maps[0], prob_maps[1], prob_maps[2]
 
-    version = model_version or f"cyberfin-v2.1-{datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S')}"
-    lgbm_file = Path(lgbm_path)
+
+def _save_lgbm_bundle(lgbm_file: Path, model: lgb.LGBMClassifier, calibrator: LogisticRegression, best_thresh: float, version: str) -> None:
     lgbm_file.parent.mkdir(parents=True, exist_ok=True)
     joblib.dump(
         {
@@ -378,36 +300,72 @@ def train_pipeline(
         lgbm_file,
     )
 
-    rings = g_test.detect_mule_rings()
-    cycles = g_test.detect_circular_cycles()
+
+def train_pipeline(
+    engine: Optional[Engine] = None,
+    lgbm_path: str | Path = DEFAULT_LGBM_PATH,
+    gnn_path: str | Path = DEFAULT_GNN_PATH,
+    metrics_path: str | Path = DEFAULT_METRICS_PATH,
+    model_version: Optional[str] = None,
+    analyst_feedback: Optional[Dict[str, int]] = None,
+) -> Dict[str, Any]:
+    """Train inductive GraphSAGE + calibrated LightGBM strictly chronologically with zero leakage."""
+    frames = load_ecosystem_frames(engine or get_engine())
+    txns_df = frames["transactions"].copy()
+    if len(txns_df) < 50:
+        raise ValueError("Insufficient transactions to train CyberFin ML pipeline.")
+
+    txns_df["timestamp"] = pd.to_datetime(txns_df["timestamp"])
+    txns_df = txns_df.sort_values(["timestamp", "tx_id"]).reset_index(drop=True)
+    mule_map, typology_map = _build_label_maps(frames["accounts"], analyst_feedback)
+    train_tx, val_tx, test_tx, t70, t85, t_end = _chronological_splits(txns_df)
+
+    ctx = FeatureContext(frames)
+    g_test, gnn_out, gm_train, gm_val, gm_test, gnn_tr, gnn_va, gnn_te = _train_gnn_stage(
+        ctx, frames, train_tx, val_tx, test_tx, t70, t85, t_end, mule_map, gnn_path
+    )
+    df_train = _extract_tx_features(train_tx, ctx, gm_train, gnn_tr, mule_map, typology_map)
+    df_val = _extract_tx_features(val_tx, ctx, gm_val, gnn_va, mule_map, typology_map)
+    df_test = _extract_tx_features(test_tx, ctx, gm_test, gnn_te, mule_map, typology_map)
+
+    assert_no_leakage(MODEL_FEATURE_COLUMNS)
+    X_train, y_train = df_train[MODEL_FEATURE_COLUMNS].astype(float), df_train["_label"].astype(int).to_numpy()
+    X_val, y_val = df_val[MODEL_FEATURE_COLUMNS].astype(float), df_val["_label"].astype(int).to_numpy()
+    X_test, y_test = df_test[MODEL_FEATURE_COLUMNS].astype(float), df_test["_label"].astype(int).to_numpy()
+
+    model, calibrator, _val_cal, best_thresh = _fit_and_calibrate_lgbm(X_train, y_train, X_val, y_val)
+    test_cal = _calibrate_probs(model.predict_proba(X_test)[:, 1], calibrator)
+    y_pred = (test_cal >= best_thresh).astype(int)
+    hn_mask, rule_only_hn_fpr, rule_only_hn_fpr_at50, hybrid_hn_fpr = _evaluate_hard_negatives(df_test, test_cal)
+    unseen_mask, unseen_roc, unseen_pr = _evaluate_unseen_accounts(train_tx, test_tx, mule_map, y_test, test_cal)
+
+    fpr_arr, tpr_arr, _ = roc_curve(y_test, test_cal)
+    pr_p, pr_r, _ = precision_recall_curve(y_test, test_cal)
+    importances = {col: float(imp) for col, imp in sorted(zip(MODEL_FEATURE_COLUMNS, model.feature_importances_), key=lambda kv: -kv[1])}
+    version = model_version or f"cyberfin-v2.1-{datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S')}"
+    lgbm_file = Path(lgbm_path)
+    _save_lgbm_bundle(lgbm_file, model, calibrator, best_thresh, version)
+    rings, cycles = g_test.detect_mule_rings(), g_test.detect_circular_cycles()
 
     metrics: Dict[str, Any] = {
         "model_version": version,
         "trained_at": datetime.now(timezone.utc).isoformat(),
         "feature_columns": list(MODEL_FEATURE_COLUMNS),
         "gnn_feature_columns": list(GNN_FEATURE_COLUMNS),
-        "split_boundaries": {
-            "train_start": str(train_tx["timestamp"].min()),
-            "train_end": str(t70),
-            "val_end": str(t85),
-            "test_end": str(t_end),
-        },
+        "split_boundaries": {"train_start": str(train_tx["timestamp"].min()), "train_end": str(t70), "val_end": str(t85), "test_end": str(t_end)},
         "split_counts": {
-            "train_total": int(len(df_train)),
-            "train_positives": int(y_train.sum()),
-            "val_total": int(len(df_val)),
-            "val_positives": int(y_val.sum()),
-            "test_total": int(len(df_test)),
-            "test_positives": int(y_test.sum()),
+            "train_total": int(len(df_train)), "train_positives": int(y_train.sum()),
+            "val_total": int(len(df_val)), "val_positives": int(y_val.sum()),
+            "test_total": int(len(df_test)), "test_positives": int(y_test.sum()),
             "test_hard_negatives": int(hn_mask.sum()),
         },
         "decision_threshold": round(best_thresh, 4),
-        "roc_auc": round(roc_auc, 4),
-        "pr_auc": round(pr_auc, 4),
-        "f1": round(f1, 4),
-        "precision_at_top5pct": round(p_top5, 4),
-        "recall_at_1pct_fpr": round(r_1fpr, 4),
-        "confusion_matrix": cm,
+        "roc_auc": round(float(roc_auc_score(y_test, test_cal)), 4),
+        "pr_auc": round(float(average_precision_score(y_test, test_cal)), 4),
+        "f1": round(float(f1_score(y_test, y_pred, zero_division=0)), 4),
+        "precision_at_top5pct": round(_precision_at_top_pct(y_test, test_cal, 0.05), 4),
+        "recall_at_1pct_fpr": round(_recall_at_fpr(y_test, test_cal, 0.01), 4),
+        "confusion_matrix": confusion_matrix(y_test, y_pred).tolist(),
         "gnn_standalone_pr_auc": round(float(gnn_out["test_pr_auc"]), 4),
         "gnn_standalone_roc_auc": round(float(gnn_out["test_roc_auc"]), 4),
         "rule_only_hard_negative_fpr": round(rule_only_hn_fpr, 4),
@@ -422,10 +380,7 @@ def train_pipeline(
         "global_feature_importance": importances,
         "roc_curve": _downsample_curve(fpr_arr, tpr_arr),
         "pr_curve": _downsample_curve(pr_r, pr_p),
-        "artifacts": {
-            "lgbm_path": str(lgbm_file),
-            "gnn_path": str(Path(gnn_path)),
-        },
+        "artifacts": {"lgbm_path": str(lgbm_file), "gnn_path": str(Path(gnn_path))},
     }
 
     m_file = Path(metrics_path)

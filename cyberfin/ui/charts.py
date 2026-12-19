@@ -150,6 +150,29 @@ def build_score_fusion_chart(assessment: Dict[str, Any]) -> go.Figure:
     return fig
 
 
+def _split_timeline_tracks(timeline: List[Dict[str, Any]]) -> tuple[Dict[str, list], Dict[str, list]]:
+    cyber: Dict[str, list] = {"x": [], "y": [], "txt": [], "col": []}
+    tx: Dict[str, list] = {"x": [], "y": [], "txt": [], "size": [], "col": []}
+    for item in timeline:
+        ts = item.get("timestamp", "")
+        if item.get("kind") == "CYBER":
+            etype = str(item.get("event_type", "CYBER"))
+            is_bad = etype in {"RAT_SESSION_ACTIVE", "VPN_TOR_LOGIN", "SIM_SWAP", "PASSWORD_RESET"} or item.get("is_vpn_or_tor")
+            cyber["x"].append(ts)
+            cyber["y"].append(2)
+            cyber["txt"].append(f"{format_event_type(etype)}<br>{item.get('city', '')} · {item.get('ip_address', '')}")
+            cyber["col"].append(ACCENT_CRITICAL if is_bad else "#A1A1AA")
+            continue
+        amt = float(item.get("amount", 0.0))
+        dec = str(item.get("decision", "ALLOW"))
+        tx["x"].append(ts)
+        tx["y"].append(1)
+        tx["txt"].append(f"{item.get('direction', '')} {item.get('channel', '')} {format_inr(amt)}<br>Counterparty: {item.get('counterparty', '')}<br>Decision: {dec}")
+        tx["size"].append(max(8, min(22, 6 + (amt ** 0.33) * 0.24)))
+        tx["col"].append(ACCENT_CRITICAL if dec in {"BLOCK", "HOLD"} else (ACCENT_WARNING if dec == "CHALLENGE" else ACCENT_HEALTHY))
+    return cyber, tx
+
+
 def build_interleaved_timeline_chart(timeline: List[Dict[str, Any]]) -> go.Figure:
     """Compact two-track strip aligning cyber events above financial transfers."""
     if not timeline:
@@ -158,64 +181,14 @@ def build_interleaved_timeline_chart(timeline: List[Dict[str, Any]]) -> go.Figur
         fig.add_annotation(text="No events recorded for this entity.", showarrow=False, font=dict(color=TEXT_MUTED))
         return fig
 
-    cyber_x, cyber_y, cyber_txt, cyber_col = [], [], [], []
-    tx_x, tx_y, tx_txt, tx_size, tx_col = [], [], [], [], []
-    for item in timeline:
-        ts = item.get("timestamp", "")
-        if item.get("kind") == "CYBER":
-            etype = str(item.get("event_type", "CYBER"))
-            cyber_x.append(ts)
-            cyber_y.append(2)
-            cyber_txt.append(f"{format_event_type(etype)}<br>{item.get('city', '')} · {item.get('ip_address', '')}")
-            is_bad = etype in {"RAT_SESSION_ACTIVE", "VPN_TOR_LOGIN", "SIM_SWAP", "PASSWORD_RESET"} or item.get("is_vpn_or_tor")
-            cyber_col.append(ACCENT_CRITICAL if is_bad else "#A1A1AA")
-        else:
-            amt = float(item.get("amount", 0.0))
-            tx_x.append(ts)
-            tx_y.append(1)
-            dec = str(item.get("decision", "ALLOW"))
-            tx_txt.append(
-                f"{item.get('direction', '')} {item.get('channel', '')} {format_inr(amt)}<br>"
-                f"Counterparty: {item.get('counterparty', '')}<br>Decision: {dec}"
-            )
-            tx_size.append(max(8, min(22, 6 + (amt ** 0.33) * 0.24)))
-            tx_col.append(ACCENT_CRITICAL if dec in {"BLOCK", "HOLD"} else (ACCENT_WARNING if dec == "CHALLENGE" else ACCENT_HEALTHY))
-
+    cyber, tx = _split_timeline_tracks(timeline)
     fig = go.Figure()
-    if cyber_x:
-        fig.add_trace(
-            go.Scatter(
-                x=cyber_x,
-                y=cyber_y,
-                mode="markers",
-                name="Cyber events",
-                marker=dict(symbol="diamond", size=10, color=cyber_col, line=dict(color="#09090B", width=1)),
-                text=cyber_txt,
-                hovertemplate="%{text}<br>%{x}<extra></extra>",
-            )
-        )
-    if tx_x:
-        fig.add_trace(
-            go.Scatter(
-                x=tx_x,
-                y=tx_y,
-                mode="markers",
-                name="Transfers",
-                marker=dict(symbol="circle", size=tx_size, color=tx_col, opacity=0.92, line=dict(color="#09090B", width=1)),
-                text=tx_txt,
-                hovertemplate="%{text}<br>%{x}<extra></extra>",
-            )
-        )
+    if cyber["x"]:
+        fig.add_trace(go.Scatter(x=cyber["x"], y=cyber["y"], mode="markers", name="Cyber events", marker=dict(symbol="diamond", size=10, color=cyber["col"], line=dict(color="#09090B", width=1)), text=cyber["txt"], hovertemplate="%{text}<br>%{x}<extra></extra>"))
+    if tx["x"]:
+        fig.add_trace(go.Scatter(x=tx["x"], y=tx["y"], mode="markers", name="Transfers", marker=dict(symbol="circle", size=tx["size"], color=tx["col"], opacity=0.92, line=dict(color="#09090B", width=1)), text=tx["txt"], hovertemplate="%{text}<br>%{x}<extra></extra>"))
     layout = _base_layout("Cyber-financial sequence", height=210)
-    layout["yaxis"] = dict(
-        tickmode="array",
-        tickvals=[1, 2],
-        ticktext=["Financial", "Cyber"],
-        range=[0.4, 2.6],
-        gridcolor=_GRID,
-        linecolor=_AXIS_LINE,
-        tickfont=dict(color=TEXT_SECONDARY, size=10),
-    )
+    layout["yaxis"] = dict(tickmode="array", tickvals=[1, 2], ticktext=["Financial", "Cyber"], range=[0.4, 2.6], gridcolor=_GRID, linecolor=_AXIS_LINE, tickfont=dict(color=TEXT_SECONDARY, size=10))
     layout["margin"] = dict(l=76, r=20, t=42, b=30)
     fig.update_layout(**layout)
     return fig

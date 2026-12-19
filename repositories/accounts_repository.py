@@ -70,7 +70,7 @@ def _parse_timestamp(raw: Any) -> datetime:
             dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
             return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
         except ValueError:
-            pass
+            logger.debug("Invalid timestamp string %r; defaulting to UTC now.", raw)
     return _utc_now()
 
 
@@ -104,73 +104,42 @@ class AccountRepository:
         logger.warning("Supabase unavailable (%s); using unified SQLAlchemy DB.", type(exc).__name__)
         self.client = None
 
+    def _remote_call(self, fn: Any) -> tuple[bool, Any]:
+        if not self.client:
+            return False, None
+        try:
+            return True, fn()
+        except (OSError, RuntimeError, ValueError, KeyError, TypeError) as exc:
+            self._disable_remote(exc)
+            return False, None
+
+    @staticmethod
+    def _safe_status(status: str) -> str:
+        return status if status in {"ACTIVE", "UNDER_REVIEW", "FROZEN"} else "ACTIVE"
+
     def ensure_account(self, account_id: str, name: Optional[str] = None, status: str = "ACTIVE") -> Dict[str, Any]:
         existing = self.get_account(account_id)
         if existing:
             return existing
-        now = _utc_now()
-        safe_status = status if status in {"ACTIVE", "UNDER_REVIEW", "FROZEN"} else "ACTIVE"
+        now, safe_status = _utc_now(), self._safe_status(status)
         if self.client:
-            payload = {
-                "account_id": account_id,
-                "name": name or account_id,
-                "risk_score": 0,
-                "status": safe_status,
-                "created_at": now.isoformat(),
-                "updated_at": now.isoformat(),
-            }
-            try:
-                self.client.table("accounts").upsert(payload, on_conflict="account_id").execute()
+            payload = {"account_id": account_id, "name": name or account_id, "risk_score": 0, "status": safe_status, "created_at": now.isoformat(), "updated_at": now.isoformat()}
+            ok, _ = self._remote_call(lambda: self.client.table("accounts").upsert(payload, on_conflict="account_id").execute())
+            if ok:
                 return self.get_account(account_id) or payload
-            except Exception as exc:
-                self._disable_remote(exc)
-
         with session_scope(self.engine) as session:
             row = session.get(Account, account_id)
             if row is None:
-                row = Account(
-                    account_id=account_id,
-                    holder_name=name or account_id,
-                    status=safe_status,
-                    risk_score=0.0,
-                    created_at=now,
-                )
+                row = Account(account_id=account_id, holder_name=name or account_id, status=safe_status, risk_score=0.0, created_at=now)
                 session.add(row)
                 session.flush()
             return _account_to_dict(row)
 
-    def upsert_account_risk(
-        self,
-        account_id: str,
-        risk_score: float,
-        name: Optional[str] = None,
-        default_status: str = "ACTIVE",
-    ) -> Dict[str, Any]:
-        existing = self.ensure_account(account_id, name=name, status=default_status)
-        if self.client:
-            payload = {
-                "account_id": account_id,
-                "name": existing.get("name") or name or account_id,
-                "risk_score": int(round(risk_score)),
-                "status": existing.get("status", default_status),
-                "updated_at": _utc_now().isoformat(),
-            }
-            try:
-                self.client.table("accounts").upsert(payload, on_conflict="account_id").execute()
-                return self.get_account(account_id) or payload
-            except Exception as exc:
-                self._disable_remote(exc)
-
+    def _upsert_local_account_risk(self, account_id: str, risk_score: float, name: Optional[str], default_status: str) -> Dict[str, Any]:
         with session_scope(self.engine) as session:
             row = session.get(Account, account_id)
             if row is None:
-                row = Account(
-                    account_id=account_id,
-                    holder_name=name or account_id,
-                    status=default_status if default_status in {"ACTIVE", "UNDER_REVIEW", "FROZEN"} else "ACTIVE",
-                    risk_score=float(risk_score),
-                    created_at=_utc_now(),
-                )
+                row = Account(account_id=account_id, holder_name=name or account_id, status=self._safe_status(default_status), risk_score=float(risk_score), created_at=_utc_now())
                 session.add(row)
             else:
                 row.risk_score = float(risk_score)
@@ -179,45 +148,35 @@ class AccountRepository:
             session.flush()
             return _account_to_dict(row)
 
-    def get_account(self, account_id: str) -> Optional[Dict[str, Any]]:
+    def upsert_account_risk(self, account_id: str, risk_score: float, name: Optional[str] = None, default_status: str = "ACTIVE") -> Dict[str, Any]:
+        existing = self.ensure_account(account_id, name=name, status=default_status)
         if self.client:
-            try:
-                res = self.client.table("accounts").select("*").eq("account_id", account_id).limit(1).execute()
-                rows = res.data or []
-                return rows[0] if rows else None
-            except Exception as exc:
-                self._disable_remote(exc)
+            payload = {"account_id": account_id, "name": existing.get("name") or name or account_id, "risk_score": int(round(risk_score)), "status": existing.get("status", default_status), "updated_at": _utc_now().isoformat()}
+            ok, _ = self._remote_call(lambda: self.client.table("accounts").upsert(payload, on_conflict="account_id").execute())
+            if ok:
+                return self.get_account(account_id) or payload
+        return self._upsert_local_account_risk(account_id, risk_score, name, default_status)
 
+    def get_account(self, account_id: str) -> Optional[Dict[str, Any]]:
+        ok, res = self._remote_call(lambda: self.client.table("accounts").select("*").eq("account_id", account_id).limit(1).execute())
+        if ok:
+            rows = res.data or []
+            return rows[0] if rows else None
         with session_scope(self.engine) as session:
             row = session.get(Account, account_id)
             return _account_to_dict(row) if row is not None else None
 
-    def _set_status(
-        self,
-        account_id: str,
-        status: str,
-        action_type: str,
-        reason: str,
-        performed_by: str,
-    ) -> Dict[str, Any]:
+    def _set_status(self, account_id: str, status: str, action_type: str, reason: str, performed_by: str) -> Dict[str, Any]:
         account = self.ensure_account(account_id)
         now = _utc_now()
-        if self.client:
-            try:
-                self.client.table("accounts").update({"status": status, "updated_at": now.isoformat()}).eq("account_id", account_id).execute()
-                self.client.table("account_actions").insert(
-                    {
-                        "account_id": account_id,
-                        "action_type": action_type,
-                        "reason": reason,
-                        "performed_by": performed_by,
-                        "timestamp": now.isoformat(),
-                    }
-                ).execute()
-                return self.get_account(account_id) or {**account, "status": status}
-            except Exception as exc:
-                self._disable_remote(exc)
-
+        ok, _ = self._remote_call(
+            lambda: (
+                self.client.table("accounts").update({"status": status, "updated_at": now.isoformat()}).eq("account_id", account_id).execute(),
+                self.client.table("account_actions").insert({"account_id": account_id, "action_type": action_type, "reason": reason, "performed_by": performed_by, "timestamp": now.isoformat()}).execute(),
+            )
+        )
+        if ok:
+            return self.get_account(account_id) or {**account, "status": status}
         with session_scope(self.engine) as session:
             row = session.get(Account, account_id)
             if row is None:
@@ -225,15 +184,7 @@ class AccountRepository:
                 session.add(row)
             else:
                 row.status = status
-            audit_entry = AuditLog(
-                log_id=f"LOG_{uuid4().hex[:16].upper()}",
-                actor=performed_by,
-                action=action_type,
-                target_id=account_id,
-                details_json=json.dumps({"reason": reason, "new_status": status}),
-                created_at=now,
-            )
-            session.add(audit_entry)
+            session.add(AuditLog(log_id=f"LOG_{uuid4().hex[:16].upper()}", actor=performed_by, action=action_type, target_id=account_id, details_json=json.dumps({"reason": reason, "new_status": status}), created_at=now))
             session.flush()
             return _account_to_dict(row)
 
@@ -243,52 +194,17 @@ class AccountRepository:
     def unfreeze_account(self, account_id: str, reason: str, performed_by: str = "system") -> Dict[str, Any]:
         return self._set_status(account_id, "ACTIVE", "UNFREEZE", reason, performed_by)
 
-    def log_action(
-        self,
-        account_id: str,
-        action_type: str,
-        reason: str,
-        performed_by: str = "system",
-        details: Optional[Dict[str, Any]] = None,
-    ) -> Dict[str, Any]:
+    def log_action(self, account_id: str, action_type: str, reason: str, performed_by: str = "system", details: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         now = _utc_now()
-        if self.client:
-            record = {
-                "account_id": account_id,
-                "action_type": action_type,
-                "reason": reason,
-                "performed_by": performed_by,
-                "timestamp": now.isoformat(),
-            }
-            try:
-                self.client.table("account_actions").insert(record).execute()
-                return record
-            except Exception as exc:
-                self._disable_remote(exc)
-
+        record = {"account_id": account_id, "action_type": action_type, "reason": reason, "performed_by": performed_by, "timestamp": now.isoformat()}
+        ok, _ = self._remote_call(lambda: self.client.table("account_actions").insert(record).execute())
+        if ok:
+            return record
         payload = {"reason": reason, **(details or {})}
         log_id = f"LOG_{uuid4().hex[:16].upper()}"
         with session_scope(self.engine) as session:
-            entry = AuditLog(
-                log_id=log_id,
-                actor=performed_by,
-                action=action_type,
-                target_id=account_id,
-                details_json=json.dumps(payload),
-                created_at=now,
-            )
-            session.add(entry)
-        return {
-            "log_id": log_id,
-            "account_id": account_id,
-            "action_type": action_type,
-            "action": action_type,
-            "reason": reason,
-            "performed_by": performed_by,
-            "actor": performed_by,
-            "details": payload,
-            "timestamp": now.isoformat(),
-        }
+            session.add(AuditLog(log_id=log_id, actor=performed_by, action=action_type, target_id=account_id, details_json=json.dumps(payload), created_at=now))
+        return {"log_id": log_id, "account_id": account_id, "action_type": action_type, "action": action_type, "reason": reason, "performed_by": performed_by, "actor": performed_by, "details": payload, "timestamp": now.isoformat()}
 
     def list_actions(self, account_id: Optional[str] = None, limit: int = 200) -> List[Dict[str, Any]]:
         with session_scope(self.engine) as session:
@@ -318,56 +234,47 @@ class AccountRepository:
                 )
             return results
 
-    def log_transaction(self, txn: Dict[str, Any]) -> None:
-        if self.client:
-            try:
-                self.client.table("transactions").insert(txn).execute()
-                return
-            except Exception as exc:
-                self._disable_remote(exc)
+    @staticmethod
+    def _normalize_txn_decision(txn: Dict[str, Any]) -> str:
+        raw = str(txn.get("decision") or "").upper()
+        if raw in {"ALLOW", "CHALLENGE", "HOLD", "BLOCK"}:
+            return raw
+        return "BLOCK" if str(txn.get("status") or "APPROVED").upper() == "BLOCKED" else "ALLOW"
 
+    @staticmethod
+    def _normalize_txn_channel(txn: Dict[str, Any]) -> str:
+        ch = str(txn.get("channel") or "UPI").upper()
+        return ch if ch in {"UPI", "IMPS", "NEFT", "RTGS", "WIRE"} else "UPI"
+
+    def _build_tx_row(self, txn: Dict[str, Any], tx_id: str, sender: str, receiver: str, risk_val: float, decision: str) -> Transaction:
+        return Transaction(
+            tx_id=tx_id, sender_id=sender, receiver_id=receiver, amount=max(0.01, float(txn["amount"])),
+            currency=str(txn.get("currency") or "INR"), channel=self._normalize_txn_channel(txn),
+            device_id=txn.get("device_id"), ip_address=txn.get("ip_address"),
+            timestamp=_parse_timestamp(txn.get("timestamp")), risk_score=risk_val, decision=decision,
+        )
+
+    def log_transaction(self, txn: Dict[str, Any]) -> None:
+        ok, _ = self._remote_call(lambda: self.client.table("transactions").insert(txn).execute())
+        if ok:
+            return
         tx_id = str(txn.get("tx_id") or txn.get("txn_id") or f"TXN_{uuid4().hex[:12].upper()}")
         sender = str(txn.get("sender_id") or txn.get("from_account"))
         receiver = str(txn.get("receiver_id") or txn.get("to_account"))
-        raw_decision = str(txn.get("decision") or "").upper()
-        if raw_decision not in {"ALLOW", "CHALLENGE", "HOLD", "BLOCK"}:
-            legacy_status = str(txn.get("status") or "APPROVED").upper()
-            raw_decision = "BLOCK" if legacy_status == "BLOCKED" else "ALLOW"
-        channel = str(txn.get("channel") or "UPI").upper()
-        if channel not in {"UPI", "IMPS", "NEFT", "RTGS", "WIRE"}:
-            channel = "UPI"
-        amount = max(0.01, float(txn["amount"]))
-
+        decision, risk_val = self._normalize_txn_decision(txn), float(txn.get("risk_score") or 0.0)
         self.ensure_account(sender)
         self.ensure_account(receiver)
         with session_scope(self.engine) as session:
             existing = session.get(Transaction, tx_id)
-            row = Transaction(
-                tx_id=tx_id,
-                sender_id=sender,
-                receiver_id=receiver,
-                amount=amount,
-                currency=str(txn.get("currency") or "INR"),
-                channel=channel,
-                device_id=txn.get("device_id"),
-                ip_address=txn.get("ip_address"),
-                timestamp=_parse_timestamp(txn.get("timestamp")),
-                risk_score=float(txn.get("risk_score") or 0.0),
-                decision=raw_decision,
-            )
-            if existing is None:
-                session.add(row)
-            else:
-                existing.decision = raw_decision
-                existing.risk_score = row.risk_score
+            if existing is not None:
+                existing.decision, existing.risk_score = decision, risk_val
+                return
+            session.add(self._build_tx_row(txn, tx_id, sender, receiver, risk_val, decision))
 
     def list_accounts(self) -> List[Dict[str, Any]]:
-        if self.client:
-            try:
-                res = self.client.table("accounts").select("*").order("risk_score", desc=True).execute()
-                return res.data or []
-            except Exception as exc:
-                self._disable_remote(exc)
+        ok, res = self._remote_call(lambda: self.client.table("accounts").select("*").order("risk_score", desc=True).execute())
+        if ok:
+            return res.data or []
 
         with session_scope(self.engine) as session:
             rows = session.execute(
@@ -383,29 +290,17 @@ class AccountRepository:
             return [_tx_to_dict(r) for r in rows]
 
     def blocked_transactions_count(self) -> int:
-        if self.client:
-            try:
-                res = self.client.table("transactions").select("txn_id", count="exact").eq("status", "BLOCKED").execute()
-                return int(res.count or 0)
-            except Exception as exc:
-                self._disable_remote(exc)
-
+        ok, res = self._remote_call(lambda: self.client.table("transactions").select("txn_id", count="exact").eq("status", "BLOCKED").execute())
+        if ok:
+            return int(res.count or 0)
         with session_scope(self.engine) as session:
-            count = session.execute(
-                select(func.count(Transaction.tx_id)).where(Transaction.decision == "BLOCK")
-            ).scalar_one()
+            count = session.execute(select(func.count(Transaction.tx_id)).where(Transaction.decision == "BLOCK")).scalar_one()
             return int(count or 0)
 
     def frozen_accounts_count(self) -> int:
-        if self.client:
-            try:
-                res = self.client.table("accounts").select("account_id", count="exact").eq("status", "FROZEN").execute()
-                return int(res.count or 0)
-            except Exception as exc:
-                self._disable_remote(exc)
-
+        ok, res = self._remote_call(lambda: self.client.table("accounts").select("account_id", count="exact").eq("status", "FROZEN").execute())
+        if ok:
+            return int(res.count or 0)
         with session_scope(self.engine) as session:
-            count = session.execute(
-                select(func.count(Account.account_id)).where(Account.status == "FROZEN")
-            ).scalar_one()
+            count = session.execute(select(func.count(Account.account_id)).where(Account.status == "FROZEN")).scalar_one()
             return int(count or 0)

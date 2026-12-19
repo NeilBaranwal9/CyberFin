@@ -211,18 +211,9 @@ def format_signal_list(raw_signals: str) -> str:
     text = str(raw_signals or "").strip()
     if not text or text == "—":
         return "None"
+    overrides = {**RULE_LABELS, **EVENT_LABELS, "VPN/TOR": "VPN / Tor"}
     parts = [p.strip() for p in text.split(",") if p.strip()]
-    out = []
-    for p in parts:
-        if p in RULE_LABELS:
-            out.append(RULE_LABELS[p])
-        elif p in EVENT_LABELS:
-            out.append(EVENT_LABELS[p])
-        elif p == "VPN/TOR":
-            out.append("VPN / Tor")
-        else:
-            out.append(_title_fallback(p))
-    return " · ".join(out)
+    return " · ".join(overrides.get(p, _title_fallback(p)) for p in parts)
 
 
 def format_feature_value(feature: str, value: Any) -> str:
@@ -261,15 +252,14 @@ def format_inr(amount: float, *, decimals: int = 0) -> str:
     else:
         whole, frac_part = fmt, ""
     if len(whole) > 3:
-        last3 = whole[-3:]
-        rest = whole[:-3]
+        last3, rest = whole[-3:], whole[:-3]
         groups = []
         while len(rest) > 2:
-            groups.insert(0, rest[-2:])
+            groups.append(rest[-2:])
             rest = rest[:-2]
         if rest:
-            groups.insert(0, rest)
-        whole = ",".join(groups) + "," + last3
+            groups.append(rest)
+        whole = ",".join(reversed(groups)) + "," + last3
     return f"{sign}₹{whole}{frac_part}"
 
 
@@ -302,20 +292,12 @@ def format_dual_ts(raw_ts: Optional[str]) -> str:
         return str(raw_ts)[:19]
 
 
-def format_time_delta(prev_iso: Optional[str], curr_iso: Optional[str]) -> str:
-    """Return human elapsed delta between two chronological timestamps."""
-    if not prev_iso or not curr_iso:
-        return ""
-    try:
-        t1 = datetime.fromisoformat(str(prev_iso).replace("Z", "+00:00"))
-        t2 = datetime.fromisoformat(str(curr_iso).replace("Z", "+00:00"))
-        if t1.tzinfo is None:
-            t1 = t1.replace(tzinfo=timezone.utc)
-        if t2.tzinfo is None:
-            t2 = t2.replace(tzinfo=timezone.utc)
-        secs = int(abs((t2 - t1).total_seconds()))
-    except ValueError:
-        return ""
+def _parse_utc(raw_iso: str) -> datetime:
+    dt = datetime.fromisoformat(str(raw_iso).replace("Z", "+00:00"))
+    return dt if dt.tzinfo is not None else dt.replace(tzinfo=timezone.utc)
+
+
+def _format_duration_secs(secs: int) -> str:
     if secs < 60:
         return f"+{secs}s"
     if secs < 3600:
@@ -325,55 +307,56 @@ def format_time_delta(prev_iso: Optional[str], curr_iso: Optional[str]) -> str:
         h, rem = divmod(secs, 3600)
         m = rem // 60
         return f"+{h}h {m:02d}m" if m else f"+{h}h"
-    days = secs // 86400
-    return f"+{days}d"
+    return f"+{secs // 86400}d"
 
 
-def format_audit_summary(action: str, target_id: str, details: Any) -> str:
-    """Convert raw audit log JSON metadata into a crisp human-readable summary."""
+def format_time_delta(prev_iso: Optional[str], curr_iso: Optional[str]) -> str:
+    """Return human elapsed delta between two chronological timestamps."""
+    if not prev_iso or not curr_iso:
+        return ""
+    try:
+        secs = int(abs((_parse_utc(curr_iso) - _parse_utc(prev_iso)).total_seconds()))
+    except ValueError:
+        return ""
+    return _format_duration_secs(secs)
+
+
+def _coerce_audit_dict(details: Any) -> Optional[Dict[str, Any]]:
     data = details
     if isinstance(details, str):
         try:
             data = json.loads(details)
         except ValueError:
             data = {}
-    if not isinstance(data, dict):
-        return f"{format_action(action)} on {target_id}"
+    return data if isinstance(data, dict) else None
 
+
+def _summarize_case_updated(target_id: str, data: Dict[str, Any]) -> str:
+    old_s = format_status(data.get("old_status") or "New")
+    new_s = format_status(data.get("new_status") or "")
+    acct = data.get("account_id") or target_id
+    return f"Transitioned {acct}: {old_s} -> {new_s}" if new_s else f"Updated case notes for {acct}"
+
+
+_AUDIT_FORMATTERS = {
+    "ACCOUNT_FROZEN": lambda tid, d: f"Froze {tid} — {d.get('reason') or 'Compliance hold'}",
+    "ACCOUNT_UNFROZEN": lambda tid, d: f"Unfroze {tid} — {d.get('reason') or 'Review cleared'}",
+    "CASE_UPDATED": _summarize_case_updated,
+    "SAR_GENERATED": lambda _tid, d: f"Exported FIU-IND STR ({d.get('str_reference_id') or 'STR'}, {float(d.get('bytes') or 0) / 1024.0:.1f} KB)",
+    "MODEL_RETRAINED": lambda _tid, d: f"Retrained with {d.get('feedback_count', 0)} analyst labels — Test PR-AUC {float(d.get('pr_auc') or 0.0):.4f}",
+    "ATTACK_INJECTED": lambda _tid, d: f"Simulated {format_typology(str(d.get('typology') or ''))} ({int(d.get('events_processed') or 0)} events, peak risk {float(d.get('max_risk_score') or 0.0):.1f})",
+    "AI_BRIEF_GENERATED": lambda tid, d: f"Generated {str(d.get('mode') or 'grounded').capitalize()} investigation brief for {tid}",
+    "RING_AI_BRIEF_GENERATED": lambda tid, d: f"Generated {str(d.get('mode') or 'grounded').capitalize()} investigation brief for {tid}",
+    "PHASE3_PIPELINE_COMPLETE": lambda _tid, d: f"Scored {d.get('accounts_scored', 0)} accounts · {d.get('rings_detected', 0)} rings · {d.get('cases_opened', 0)} cases opened",
+    "SIMULATOR_SEED_COMPLETE": lambda tid, d: f"Seeded synthetic ecosystem (seed {d.get('seed', tid.replace('SEED_', ''))})",
+}
+
+
+def format_audit_summary(action: str, target_id: str, details: Any) -> str:
+    """Convert raw audit log JSON metadata into a crisp human-readable summary."""
     act = str(action or "").upper()
-    if act == "ACCOUNT_FROZEN":
-        reason = data.get("reason") or "Compliance hold"
-        return f"Froze {target_id} — {reason}"
-    if act == "ACCOUNT_UNFROZEN":
-        reason = data.get("reason") or "Review cleared"
-        return f"Unfroze {target_id} — {reason}"
-    if act == "CASE_UPDATED":
-        old_s = format_status(data.get("old_status") or "New")
-        new_s = format_status(data.get("new_status") or "")
-        acct = data.get("account_id") or target_id
-        return f"Transitioned {acct}: {old_s} -> {new_s}" if new_s else f"Updated case notes for {acct}"
-    if act == "SAR_GENERATED":
-        ref = data.get("str_reference_id") or "STR"
-        size_kb = float(data.get("bytes") or 0) / 1024.0
-        return f"Exported FIU-IND STR ({ref}, {size_kb:.1f} KB)"
-    if act == "MODEL_RETRAINED":
-        fb = data.get("feedback_count", 0)
-        pr = float(data.get("pr_auc") or 0.0)
-        return f"Retrained with {fb} analyst labels — Test PR-AUC {pr:.4f}"
-    if act == "ATTACK_INJECTED":
-        typ = format_typology(str(data.get("typology") or ""))
-        risk = float(data.get("max_risk_score") or 0.0)
-        ev = int(data.get("events_processed") or 0)
-        return f"Simulated {typ} ({ev} events, peak risk {risk:.1f})"
-    if act in {"AI_BRIEF_GENERATED", "RING_AI_BRIEF_GENERATED"}:
-        mode = str(data.get("mode") or "grounded").capitalize()
-        return f"Generated {mode} investigation brief for {target_id}"
-    if act == "PHASE3_PIPELINE_COMPLETE":
-        scored = data.get("accounts_scored", 0)
-        rings = data.get("rings_detected", 0)
-        cases = data.get("cases_opened", 0)
-        return f"Scored {scored} accounts · {rings} rings · {cases} cases opened"
-    if act == "SIMULATOR_SEED_COMPLETE":
-        seed_val = data.get("seed", target_id.replace("SEED_", ""))
-        return f"Seeded synthetic ecosystem (seed {seed_val})"
-    return f"{format_action(act)} on {target_id}"
+    data = _coerce_audit_dict(details)
+    if data is None:
+        return f"{format_action(act)} on {target_id}"
+    formatter = _AUDIT_FORMATTERS.get(act)
+    return formatter(target_id, data) if formatter else f"{format_action(act)} on {target_id}"

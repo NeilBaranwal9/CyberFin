@@ -76,51 +76,36 @@ class GNNRiskScorer:
                 return col
         return None
 
+    @staticmethod
+    def _account_cyber_stats(cyber_groups: Any, account_id: str, ip_col: Optional[str], dev_col: Optional[str]) -> Tuple[int, int, int]:
+        if cyber_groups is None or account_id not in cyber_groups.groups:
+            return 0, 0, 0
+        acc_cyber = cyber_groups.get_group(account_id)
+        return len(acc_cyber), (int(acc_cyber[ip_col].nunique()) if ip_col else 0), (int(acc_cyber[dev_col].nunique()) if dev_col else 0)
+
+    @staticmethod
+    def _account_txn_stats(txn_groups: Any, account_id: str, ben_col: Optional[str]) -> Tuple[int, float, float, int]:
+        if txn_groups is None or account_id not in txn_groups.groups:
+            return 0, 0.0, 0.0, 0
+        acc_txns = txn_groups.get_group(account_id)
+        amt = pd.to_numeric(acc_txns["amount"], errors="coerce").fillna(0.0) if "amount" in acc_txns.columns else pd.Series(dtype=float)
+        return len(acc_txns), (float(amt.sum()) if len(amt) else 0.0), (float(amt.mean()) if len(amt) else 0.0), (int(acc_txns[ben_col].nunique()) if ben_col else 0)
+
     def _extract_features(self, cyber_df: pd.DataFrame, txn_df: pd.DataFrame) -> Dict[str, np.ndarray]:
         if cyber_df is None or txn_df is None:
             return {}
-
         cyber_acc_col = self._resolve_col(cyber_df, ["account_id"])
         ip_col = self._resolve_col(cyber_df, ["ip", "ip_address"])
         dev_col = self._resolve_col(cyber_df, ["device", "device_id"])
         txn_acc_col = self._resolve_col(txn_df, ["account_id", "from_account", "sender_id"])
         ben_col = self._resolve_col(txn_df, ["beneficiary", "to_account", "receiver_id"])
-
         cyber_groups = cyber_df.groupby(cyber_acc_col) if cyber_acc_col and len(cyber_df) else None
         txn_groups = txn_df.groupby(txn_acc_col) if txn_acc_col and len(txn_df) else None
-
-        accounts = set()
-        if cyber_groups is not None:
-            accounts.update(str(a) for a in cyber_groups.groups.keys())
-        if txn_groups is not None:
-            accounts.update(str(a) for a in txn_groups.groups.keys())
-
-        features: Dict[str, np.ndarray] = {}
-        for account_id in sorted(accounts):
-            if cyber_groups is not None and account_id in cyber_groups.groups:
-                acc_cyber = cyber_groups.get_group(account_id)
-                n_cyber = len(acc_cyber)
-                n_ips = int(acc_cyber[ip_col].nunique()) if ip_col else 0
-                n_devs = int(acc_cyber[dev_col].nunique()) if dev_col else 0
-            else:
-                n_cyber = n_ips = n_devs = 0
-
-            if txn_groups is not None and account_id in txn_groups.groups:
-                acc_txns = txn_groups.get_group(account_id)
-                n_txns = len(acc_txns)
-                amt_series = pd.to_numeric(acc_txns["amount"], errors="coerce").fillna(0.0) if "amount" in acc_txns.columns else pd.Series(dtype=float)
-                total_amt = float(amt_series.sum()) if len(amt_series) else 0.0
-                mean_amt = float(amt_series.mean()) if len(amt_series) else 0.0
-                n_bens = int(acc_txns[ben_col].nunique()) if ben_col else 0
-            else:
-                n_txns = n_bens = 0
-                total_amt = mean_amt = 0.0
-
-            features[account_id] = np.array(
-                [n_cyber, n_ips, n_devs, n_txns, total_amt, mean_amt, n_bens],
-                dtype=np.float32,
-            )
-        return features
+        accounts = {str(a) for g in (cyber_groups, txn_groups) if g is not None for a in g.groups.keys()}
+        return {
+            aid: np.array([*self._account_cyber_stats(cyber_groups, aid, ip_col, dev_col), *self._account_txn_stats(txn_groups, aid, ben_col)], dtype=np.float32)
+            for aid in sorted(accounts)
+        }
 
     def _build_knn_graph(self, features: np.ndarray, k: int = 5) -> torch.Tensor:
         x_tensor = torch.tensor(features, dtype=torch.float32)
@@ -135,64 +120,40 @@ class GNNRiskScorer:
         dst = neighbors.reshape(-1)
         return torch.stack([src, dst], dim=0)
 
-    def load_model(self, cyber_df: pd.DataFrame, txn_df: pd.DataFrame) -> bool:
-        self.is_loaded = False
-        self.model = None
+    def _load_v2_pt(self) -> bool:
+        try:
+            from cyberfin.engine.features import FeatureContext, load_ecosystem_frames
+            from cyberfin.engine.gnn_model import load_gnn_artifact, predict_gnn_probabilities
+            from cyberfin.engine.graph_engine import HeterogeneousGraphEngine
+            from cyberfin.engine.ml_pipeline import GNN_FEATURE_COLUMNS
 
-        if self.model_path.name in QUARANTINED_CHECKPOINTS:
-            self.status_reason = (
-                f"quarantined_checkpoint:{self.model_path.name} "
-                "(corrupted Phase 0 target; Phase 3 provides real GNN/ML)"
-            )
-            logger.info("Skipping quarantined checkpoint %s", self.model_path.name)
+            model, artifact = load_gnn_artifact(self.model_path)
+            frames = load_ecosystem_frames()
+            ctx, graph_eng = FeatureContext(frames), HeterogeneousGraphEngine(frames)
+            gm, accounts = graph_eng.compute_account_metrics(), list(graph_eng.account_ids)
+            node_to_idx = {a: i for i, a in enumerate(accounts)}
+            rows = [[float({**ctx.extract_latest_account_features(a), **gm.get(a, {})}.get(c, 0.0)) for c in GNN_FEATURE_COLUMNS] for a in accounts]
+            x_mat = np.nan_to_num(np.asarray(rows, dtype=np.float32), nan=0.0, posinf=0.0, neginf=0.0)
+            probs = predict_gnn_probabilities(model, artifact, GNN_FEATURE_COLUMNS, x_mat, graph_eng.account_edge_index(node_to_idx))
+            self._cached_scores = {a: float(probs[i] * 100.0) for i, a in enumerate(accounts)}
+            self.account_to_idx = node_to_idx
+            self.idx_to_account = {i: a for a, i in node_to_idx.items()}
+            self.is_loaded, self.status_reason = True, "loaded_v2_graphsage"
+            return True
+        except (ImportError, OSError, RuntimeError, ValueError, KeyError) as exc:
+            self.status_reason = f"v2_load_error:{type(exc).__name__}"
+            logger.warning("V2 GNN checkpoint load failed: %s", exc)
             return False
 
-        if not self.model_path.exists():
-            self.status_reason = "checkpoint_not_found"
-            return False
-
-        # Support V2 InductiveGraphSAGE checkpoints saved by Phase 3 pipeline
-        if self.model_path.suffix == ".pt":
-            try:
-                from cyberfin.engine.features import FeatureContext, load_ecosystem_frames
-                from cyberfin.engine.gnn_model import load_gnn_artifact, predict_gnn_probabilities
-                from cyberfin.engine.graph_engine import GRAPH_FEATURE_COLUMNS, HeterogeneousGraphEngine
-                from cyberfin.engine.ml_pipeline import GNN_FEATURE_COLUMNS
-
-                model, artifact = load_gnn_artifact(self.model_path)
-                frames = load_ecosystem_frames()
-                ctx = FeatureContext(frames)
-                graph_eng = HeterogeneousGraphEngine(frames)
-                gm = graph_eng.compute_account_metrics()
-                accounts = list(graph_eng.account_ids)
-                node_to_idx = {a: i for i, a in enumerate(accounts)}
-                rows = [
-                    [float({**ctx.extract_latest_account_features(a), **gm.get(a, {})}.get(c, 0.0)) for c in GNN_FEATURE_COLUMNS]
-                    for a in accounts
-                ]
-                x_mat = np.nan_to_num(np.asarray(rows, dtype=np.float32), nan=0.0, posinf=0.0, neginf=0.0)
-                probs = predict_gnn_probabilities(model, artifact, GNN_FEATURE_COLUMNS, x_mat, graph_eng.account_edge_index(node_to_idx))
-                self._cached_scores = {a: float(probs[i] * 100.0) for i, a in enumerate(accounts)}
-                self.account_to_idx = node_to_idx
-                self.idx_to_account = {i: a for a, i in node_to_idx.items()}
-                self.is_loaded = True
-                self.status_reason = "loaded_v2_graphsage"
-                return True
-            except Exception as exc:
-                self.status_reason = f"v2_load_error:{type(exc).__name__}"
-                logger.warning("V2 GNN checkpoint load failed: %s", exc)
-                return False
-
+    def _load_legacy_pth(self, cyber_df: pd.DataFrame, txn_df: pd.DataFrame) -> bool:
         try:
             features = self._extract_features(cyber_df, txn_df)
             if not features:
                 self.status_reason = "no_features"
                 return False
-
             accounts = list(features.keys())
             feature_matrix = np.array([features[acc] for acc in accounts], dtype=np.float32)
             input_dim = feature_matrix.shape[1]
-
             state_dict = torch.load(self.model_path, map_location="cpu", weights_only=True)
             conv_weight = state_dict.get("conv1.linear.weight")
             if conv_weight is None or conv_weight.shape[1] != input_dim:
@@ -200,23 +161,30 @@ class GNNRiskScorer:
                 self.status_reason = f"feature_dim_mismatch:expected_{input_dim}_got_{actual_dim}"
                 logger.warning("GNN checkpoint dimension mismatch (%s)", self.status_reason)
                 return False
-
             self.account_to_idx = {acc: idx for idx, acc in enumerate(accounts)}
             self.idx_to_account = {idx: acc for acc, idx in self.account_to_idx.items()}
             scaled = self.scaler.fit_transform(feature_matrix)
-            self.edge_index = self._build_knn_graph(scaled, k=5)
-            self.x_tensor = torch.tensor(scaled, dtype=torch.float32)
-
+            self.edge_index, self.x_tensor = self._build_knn_graph(scaled, k=5), torch.tensor(scaled, dtype=torch.float32)
             self.model = MuleGNN(input_dim)
             self.model.load_state_dict(state_dict)
             self.model.eval()
-            self.is_loaded = True
-            self.status_reason = "loaded"
+            self.is_loaded, self.status_reason = True, "loaded"
             return True
-        except Exception as exc:
+        except (OSError, RuntimeError, ValueError, KeyError) as exc:
             self.status_reason = f"load_error:{type(exc).__name__}"
             logger.warning("GNN model load failed: %s", exc)
             return False
+
+    def load_model(self, cyber_df: pd.DataFrame, txn_df: pd.DataFrame) -> bool:
+        self.is_loaded, self.model = False, None
+        if self.model_path.name in QUARANTINED_CHECKPOINTS:
+            self.status_reason = f"quarantined_checkpoint:{self.model_path.name} (corrupted Phase 0 target; Phase 3 provides real GNN/ML)"
+            logger.info("Skipping quarantined checkpoint %s", self.model_path.name)
+            return False
+        if not self.model_path.exists():
+            self.status_reason = "checkpoint_not_found"
+            return False
+        return self._load_v2_pt() if self.model_path.suffix == ".pt" else self._load_legacy_pth(cyber_df, txn_df)
 
     def get_gnn_risk_score(self, account_id: str) -> float:
         cached = getattr(self, "_cached_scores", None)

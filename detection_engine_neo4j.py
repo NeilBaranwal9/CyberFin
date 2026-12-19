@@ -122,18 +122,8 @@ class CyberFinDetectorNeo4j:
             return []
 
         counts = recent["event_type"].value_counts()
-        flags: List[str] = []
-        if counts.get("malware_signal", 0) > 0:
-            flags.append("malware_detected")
-        if counts.get("new_device", 0) > 0:
-            flags.append("new_device")
-        if counts.get("foreign_ip", 0) > 0:
-            flags.append("foreign_ip")
-        if counts.get("password_reset", 0) > 0:
-            flags.append("password_reset")
-        if counts.get("login_fail", 0) >= 3:
-            flags.append("multiple_login_failures")
-        return flags
+        specs = (("malware_signal", 1, "malware_detected"), ("new_device", 1, "new_device"), ("foreign_ip", 1, "foreign_ip"), ("password_reset", 1, "password_reset"), ("login_fail", 3, "multiple_login_failures"))
+        return [flag for col, threshold, flag in specs if counts.get(col, 0) >= threshold]
 
     def detect_financial_velocity(
         self,
@@ -160,48 +150,36 @@ class CyberFinDetectorNeo4j:
             flags.append("high_total_volume")
         return flags
 
+    def _shared_bens_in_db(self, accounts: List[str]) -> List[str]:
+        ben_counts: Dict[str, int] = defaultdict(int)
+        for acc in accounts:
+            for neighbor in self.db.get_neighbors(acc):
+                if str(neighbor).startswith("BEN_"):
+                    ben_counts[str(neighbor)] += 1
+        return sorted(b for b, cnt in ben_counts.items() if cnt >= 2)
+
     def detect_mule_rings(self, force_refresh: bool = False) -> List[Dict[str, Any]]:
         if not force_refresh and self._rings_cache is not None:
             return self._rings_cache
-
-        communities = self.db.detect_communities()
         community_accounts: Dict[int, List[str]] = defaultdict(list)
-        for node, comm_id in communities.items():
+        for node, comm_id in self.db.detect_communities().items():
             if str(node).startswith("ACC_"):
                 community_accounts[int(comm_id)].append(str(node))
-
         suspicious_rings: List[Dict[str, Any]] = []
         for accounts in community_accounts.values():
             if len(accounts) < 3:
                 continue
-            ben_counts: Dict[str, int] = defaultdict(int)
-            for acc in accounts:
-                for neighbor in self.db.get_neighbors(acc):
-                    if str(neighbor).startswith("BEN_"):
-                        ben_counts[str(neighbor)] += 1
-            shared_bens = sorted(b for b, cnt in ben_counts.items() if cnt >= 2)
+            shared_bens = self._shared_bens_in_db(accounts)
             if not shared_bens:
                 continue
             sorted_accs = sorted(accounts)
             sample = sorted_accs[:10]
             avg_risk = sum(self.calculate_risk_score(a) for a in sample) / len(sample) if sample else 0.0
-            ring_risk = round(
-                min(100.0, min(len(sorted_accs) * 2.0, 40.0) + min(len(shared_bens) * 12.0, 35.0) + avg_risk * 0.25),
-                2,
-            )
-            suspicious_rings.append(
-                {
-                    "accounts": sorted_accs,
-                    "shared_beneficiaries": shared_bens,
-                    "size": len(sorted_accs),
-                    "ring_risk_score": ring_risk,
-                }
-            )
-
+            ring_risk = round(min(100.0, min(len(sorted_accs) * 2.0, 40.0) + min(len(shared_bens) * 12.0, 35.0) + avg_risk * 0.25), 2)
+            suspicious_rings.append({"accounts": sorted_accs, "shared_beneficiaries": shared_bens, "size": len(sorted_accs), "ring_risk_score": ring_risk})
         suspicious_rings.sort(key=lambda r: (-r["ring_risk_score"], -r["size"], r["accounts"][0]))
         for idx, ring in enumerate(suspicious_rings):
             ring["ring_id"] = idx
-
         self._rings_cache = suspicious_rings
         return suspicious_rings
 

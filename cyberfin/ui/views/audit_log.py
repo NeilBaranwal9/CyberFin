@@ -57,80 +57,40 @@ def _render_audit_table(logs: List[Dict[str, Any]]) -> str:
     )
 
 
+def _render_entry_inspector(logs: List[Dict[str, Any]]) -> None:
+    with st.expander("Structured entry inspector", expanded=False):
+        options = {f"{format_dual_ts(r['created_at'])}  ·  {format_action(r['action'])}  ·  {r['target_id']}": r for r in logs[:60]}
+        entry = options[st.selectbox("Select Entry", list(options.keys()), key="audit_detail_pick", label_visibility="collapsed")]
+        kv = render_dossier_kv(
+            [("Log ID", str(entry["log_id"])), ("Action", format_action(entry["action"])), ("Actor", str(entry["actor"])), ("Target", str(entry["target_id"])), ("Timestamp", format_dual_ts(entry["created_at"])), ("Summary", format_audit_summary(entry["action"], entry["target_id"], entry.get("details", {})))],
+            columns=2,
+        )
+        st.markdown(
+            f'<div class="ob-panel" style="margin-top:8px;">{kv}'
+            f'<pre class="ob-mono" style="margin:12px 0 0 0;padding:12px;background:#09090B;border:1px solid rgba(255,255,255,0.08);border-radius:6px;color:#A1A1AA;font-size:0.74rem;overflow-x:auto;">{esc(json.dumps(entry.get("details", {}), indent=2))}</pre></div>',
+            unsafe_allow_html=True,
+        )
+
+
 def render(client: CyberFinUIClient, summary: Optional[Dict[str, Any]] = None) -> None:
     summary = summary or client.get_dashboard_summary()
-    st.markdown(
-        render_top_command_bar(
-            "Audit Ledger",
-            "Append-only compliance trail of actions and model retrains.",
-            mode_label=client.mode_label,
-            model_version=str(summary.get("model_version", "")),
-            p95_latency_ms=float(summary.get("p95_latency_ms", 0.0)),
-        ),
-        unsafe_allow_html=True,
-    )
+    st.markdown(render_top_command_bar("Audit Ledger", "Append-only compliance trail of actions and model retrains.", mode_label=client.mode_label, model_version=str(summary.get("model_version", "")), p95_latency_ms=float(summary.get("p95_latency_ms", 0.0))), unsafe_allow_html=True)
 
     f1, f2, f3 = st.columns([2.1, 1.6, 1.0], gap="small")
     with f1:
-        sel_actions = st.multiselect(
-            "Action Types",
-            ACTION_FILTERS,
-            default=[],
-            format_func=format_action,
-            placeholder="All actions",
-            key="audit_action_filter",
-        )
+        sel_actions = st.multiselect("Action Types", ACTION_FILTERS, default=[], format_func=format_action, placeholder="All actions", key="audit_action_filter")
     with f2:
         search = st.text_input("Search", value="", placeholder="Actor, Target, or Log ID", key="audit_search_input")
-
     raw_logs = client.list_audit_logs(action=None, search=search, limit=250)
-    if sel_actions:
-        allowed = {a.upper() for a in sel_actions}
-        logs = [r for r in raw_logs if str(r.get("action", "")).upper() in allowed]
-    else:
-        logs = raw_logs
-
+    allowed = {a.upper() for a in sel_actions}
+    logs = [r for r in raw_logs if str(r.get("action", "")).upper() in allowed] if allowed else raw_logs
     with f3:
         st.markdown('<div style="height:22px;"></div>', unsafe_allow_html=True)
-        st.download_button(
-            "Export Ledger CSV",
-            data=client.build_audit_csv(logs),
-            file_name="cyberfin_audit_ledger.csv",
-            mime="text/csv",
-            key="audit_csv_download",
-            use_container_width=True,
-        )
+        st.download_button("Export Ledger CSV", data=client.build_audit_csv(logs), file_name="cyberfin_audit_ledger.csv", mime="text/csv", key="audit_csv_download", use_container_width=True)
 
-    st.markdown(
-        render_section_header("Immutable Trail", "Compliance Events", f"{len(logs)} entries"),
-        unsafe_allow_html=True,
-    )
-
+    st.markdown(render_section_header("Immutable Trail", "Compliance Events", f"{len(logs)} entries"), unsafe_allow_html=True)
     if not logs:
-        st.markdown(
-            render_empty_state(
-                "No matching audit entries",
-                "Clear the action filter or search term to display all immutable compliance records.",
-                icon="file",
-            ),
-            unsafe_allow_html=True,
-        )
+        st.markdown(render_empty_state("No matching audit entries", "Clear the action filter or search term to display all immutable compliance records.", icon="file"), unsafe_allow_html=True)
         return
-
     st.markdown(_render_audit_table(logs), unsafe_allow_html=True)
-
-    # Structured detail drawer (no raw st.json dump)
-    with st.expander("Structured entry inspector", expanded=False):
-        options = {
-            f"{format_dual_ts(r['created_at'])}  ·  {format_action(r['action'])}  ·  {r['target_id']}": r
-            for r in logs[:60]
-        }
-        chosen_lbl = st.selectbox("Select Entry", list(options.keys()), key="audit_detail_pick", label_visibility="collapsed")
-        entry = options[chosen_lbl]
-        st.markdown(
-            '<div class="ob-panel" style="margin-top:8px;">'
-            f'{render_dossier_kv([("Log ID", str(entry["log_id"])), ("Action", format_action(entry["action"])), ("Actor", str(entry["actor"])), ("Target", str(entry["target_id"])), ("Timestamp", format_dual_ts(entry["created_at"])), ("Summary", format_audit_summary(entry["action"], entry["target_id"], entry.get("details", {})))], columns=2)}'
-            f'<pre class="ob-mono" style="margin:12px 0 0 0;padding:12px;background:#09090B;border:1px solid rgba(255,255,255,0.08);border-radius:6px;color:#A1A1AA;font-size:0.74rem;overflow-x:auto;">{esc(json.dumps(entry.get("details", {}), indent=2))}</pre>'
-            '</div>',
-            unsafe_allow_html=True,
-        )
+    _render_entry_inspector(logs)

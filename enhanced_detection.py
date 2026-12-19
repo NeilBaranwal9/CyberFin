@@ -22,143 +22,114 @@ class EnhancedDetector:
         self.ring_cache: Optional[List[Dict[str, Any]]] = None
         self.last_ring_detection: Optional[datetime] = None
 
+    def _try_gnn_score(self, account_id: str) -> float:
+        try:
+            from gnn_risk_scorer import get_gnn_risk
+            return get_gnn_risk(account_id)
+        except (ImportError, OSError, RuntimeError, ValueError) as exc:
+            logger.debug("GNN scorer unavailable: %s", exc)
+            return -1.0
+
+    def _heuristic_risk_score(self, account_id: str, cyber_n: int, ben_n: int) -> float:
+        risk_score = min(cyber_n * 5, 40)
+        txn_count = sum(1 for e in self.graph.edges(account_id, data=True) if "amount" in e[2])
+        risk_score += 30 if txn_count >= 5 else (20 if txn_count >= 3 else (10 if txn_count >= 1 else 0))
+        risk_score += min(self.graph.degree(account_id) * 2, 30)
+        return risk_score + (10 if ben_n >= 2 else 0)
+
     def calculate_risk(self, account_id: str) -> float:
         """Calculate risk score (0-100) using validated GNN (when available) + graph signals."""
         if account_id not in self.graph:
             return 0.0
-
         now = datetime.now(timezone.utc)
-        if account_id in self.risk_cache:
-            cached_time, cached_score = self.risk_cache[account_id]
-            if (now - cached_time).total_seconds() < 60:
-                return cached_score
-
-        gnn_score = -1.0
-        try:
-            from gnn_risk_scorer import get_gnn_risk
-            gnn_score = get_gnn_risk(account_id)
-        except Exception as exc:
-            logger.debug("GNN scorer unavailable: %s", exc)
-
+        if account_id in self.risk_cache and (now - self.risk_cache[account_id][0]).total_seconds() < 60:
+            return self.risk_cache[account_id][1]
         neighbors = list(self.graph.neighbors(account_id))
-        cyber_neighbors = [n for n in neighbors if str(n).startswith(("IP_", "DEV_"))]
-        beneficiary_neighbors = [n for n in neighbors if str(n).startswith("BEN_")]
-
-        if gnn_score >= 0:
-            risk_score = gnn_score + min(len(cyber_neighbors) * 2, 15)
-            if len(beneficiary_neighbors) >= 2:
-                risk_score += 5
-        else:
-            risk_score = min(len(cyber_neighbors) * 5, 40)
-            txn_edges = [e for e in self.graph.edges(account_id, data=True) if "amount" in e[2]]
-            if len(txn_edges) >= 5:
-                risk_score += 30
-            elif len(txn_edges) >= 3:
-                risk_score += 20
-            elif len(txn_edges) >= 1:
-                risk_score += 10
-            degree = self.graph.degree(account_id)
-            risk_score += min(degree * 2, 30)
-            if len(beneficiary_neighbors) >= 2:
-                risk_score += 10
-
+        cyber_n = sum(1 for n in neighbors if str(n).startswith(("IP_", "DEV_")))
+        ben_n = sum(1 for n in neighbors if str(n).startswith("BEN_"))
+        gnn_score = self._try_gnn_score(account_id)
+        risk_score = (gnn_score + min(cyber_n * 2, 15) + (5 if ben_n >= 2 else 0)) if gnn_score >= 0 else self._heuristic_risk_score(account_id, cyber_n, ben_n)
         final_score = float(min(max(risk_score, 0), 100))
         self.risk_cache[account_id] = (now, final_score)
         return final_score
 
+    def _collect_community_links(self, accounts: List[str]) -> Tuple[set[str], set[str]]:
+        beneficiaries: set[str] = set()
+        shared_ips: set[str] = set()
+        for acc in accounts:
+            for nb in (str(n) for n in self.graph.neighbors(acc)):
+                if nb.startswith("BEN_"):
+                    beneficiaries.add(nb)
+                elif nb.startswith("IP_"):
+                    shared_ips.add(nb)
+        return beneficiaries, shared_ips
+
+    def _build_ring_entry(self, comm_id: int, nodes: List[str], min_size: int, now: datetime) -> Optional[Dict[str, Any]]:
+        accounts = sorted(n for n in nodes if n.startswith("ACC_"))
+        if len(accounts) < min_size:
+            return None
+        beneficiaries, shared_ips = self._collect_community_links(accounts)
+        return {
+            "ring_id": comm_id, "size": len(accounts), "accounts": accounts, "total_accounts": len(accounts),
+            "shared_beneficiaries": sorted(beneficiaries), "shared_ips": sorted(shared_ips),
+            "ring_risk_score": self._calculate_ring_risk(accounts, beneficiaries, shared_ips), "detected_at": now.isoformat(),
+        }
+
     def find_mule_rings(self, min_size: int = 3, force_refresh: bool = False) -> List[Dict[str, Any]]:
         """Detect mule rings using deterministic Louvain community detection."""
         now = datetime.now(timezone.utc)
-        if not force_refresh and self.ring_cache is not None and self.last_ring_detection is not None:
-            if (now - self.last_ring_detection).total_seconds() < 300:
-                return self.ring_cache
-
+        if not force_refresh and self.ring_cache is not None and self.last_ring_detection is not None and (now - self.last_ring_detection).total_seconds() < 300:
+            return self.ring_cache
         if self.graph.number_of_nodes() == 0:
             return []
-
         try:
             partition = community_louvain.best_partition(self.graph, random_state=42)
-        except Exception as exc:
+        except (ValueError, RuntimeError) as exc:
             logger.warning("Louvain community detection failed: %s", exc)
             return []
-
         communities: Dict[int, List[str]] = defaultdict(list)
         for node, comm_id in partition.items():
             communities[int(comm_id)].append(str(node))
-
-        rings: List[Dict[str, Any]] = []
-        for comm_id, nodes in communities.items():
-            accounts = sorted(n for n in nodes if n.startswith("ACC_"))
-            if len(accounts) < min_size:
-                continue
-
-            beneficiaries = set()
-            shared_ips = set()
-            for acc in accounts:
-                for neighbor in self.graph.neighbors(acc):
-                    nb = str(neighbor)
-                    if nb.startswith("BEN_"):
-                        beneficiaries.add(nb)
-                    elif nb.startswith("IP_"):
-                        shared_ips.add(nb)
-
-            ring_risk = self._calculate_ring_risk(accounts, beneficiaries, shared_ips)
-            rings.append(
-                {
-                    "ring_id": comm_id,
-                    "size": len(accounts),
-                    "accounts": accounts,
-                    "total_accounts": len(accounts),
-                    "shared_beneficiaries": sorted(beneficiaries),
-                    "shared_ips": sorted(shared_ips),
-                    "ring_risk_score": ring_risk,
-                    "detected_at": now.isoformat(),
-                }
-            )
-
+        rings = [entry for cid, nodes in communities.items() if (entry := self._build_ring_entry(cid, nodes, min_size, now)) is not None]
         rings.sort(key=lambda x: (-x["ring_risk_score"], -x["size"], x["ring_id"]))
-        self.ring_cache = rings
-        self.last_ring_detection = now
+        self.ring_cache, self.last_ring_detection = rings, now
         return rings
 
     def _calculate_ring_risk(self, accounts: List[str], beneficiaries: set[str], shared_ips: set[str]) -> float:
-        risk = min(len(accounts) * 2.0, 40.0)
-        risk += min(len(beneficiaries) * 15.0, 30.0)
+        risk = min(len(accounts) * 2.0, 40.0) + min(len(beneficiaries) * 15.0, 30.0)
         if shared_ips and (len(accounts) / len(shared_ips)) > 2:
             risk += 20.0
         sample = accounts[:10]
         avg_account_risk = float(np.mean([self.calculate_risk(acc) for acc in sample])) if sample else 0.0
-        risk += avg_account_risk * 0.1
-        return round(float(min(risk, 100.0)), 2)
+        return round(float(min(risk + avg_account_risk * 0.1, 100.0)), 2)
 
-    def detect_anomalies_realtime(
-        self,
-        account_id: str,
-        event_type: str,
-        event_data: Dict[str, Any],
-    ) -> Tuple[bool, List[Tuple[str, str]]]:
-        anomalies: List[Tuple[str, str]] = []
-        if account_id in self.graph:
-            neighbors = [str(n) for n in self.graph.neighbors(account_id)]
-            ips = [n for n in neighbors if n.startswith("IP_")]
-            if len(ips) > 3:
-                anomalies.append(("multiple_ips", "high"))
-            devices = [n for n in neighbors if n.startswith("DEV_")]
-            if len(devices) > 2:
-                anomalies.append(("multiple_devices", "medium"))
-            if event_type == "transaction":
-                txn_edges = [e for e in self.graph.edges(account_id, data=True) if "amount" in e[2]]
-                if len(txn_edges) >= 3:
-                    anomalies.append(("rapid_transactions", "high"))
-                amount = float(event_data.get("amount", 0))
-                if 45000 < amount < 50000:
-                    anomalies.append(("structuring", "critical"))
+    def _txn_anomalies(self, account_id: str, event_data: Dict[str, Any]) -> List[Tuple[str, str]]:
+        out: List[Tuple[str, str]] = []
+        if sum(1 for e in self.graph.edges(account_id, data=True) if "amount" in e[2]) >= 3:
+            out.append(("rapid_transactions", "high"))
+        if 45000 < float(event_data.get("amount", 0)) < 50000:
+            out.append(("structuring", "critical"))
+        return out
 
+    def _graph_anomalies(self, account_id: str, event_type: str, event_data: Dict[str, Any]) -> List[Tuple[str, str]]:
+        if account_id not in self.graph:
+            return []
+        neighbors = [str(n) for n in self.graph.neighbors(account_id)]
+        out: List[Tuple[str, str]] = []
+        if sum(1 for n in neighbors if n.startswith("IP_")) > 3:
+            out.append(("multiple_ips", "high"))
+        if sum(1 for n in neighbors if n.startswith("DEV_")) > 2:
+            out.append(("multiple_devices", "medium"))
+        if event_type == "transaction":
+            out.extend(self._txn_anomalies(account_id, event_data))
+        return out
+
+    def detect_anomalies_realtime(self, account_id: str, event_type: str, event_data: Dict[str, Any]) -> Tuple[bool, List[Tuple[str, str]]]:
+        anomalies = self._graph_anomalies(account_id, event_type, event_data)
         if event_data.get("location") in {"Romania", "Nigeria", "Singapore"}:
             anomalies.append(("foreign_location", "medium"))
         if event_type == "malware_signal":
             anomalies.append(("malware_detected", "critical"))
-
         return len(anomalies) > 0, anomalies
 
     def get_account_network(self, account_id: str, depth: int = 2) -> nx.Graph:

@@ -33,60 +33,28 @@ def _hit(rule_id: str, evidence: str) -> Dict[str, Any]:
     }
 
 
+_RULE_CHECKS = (
+    ("R01_RAT_ACTIVE", lambda f, _c: f.get("rat_active_30m", 0.0) >= 1.0, lambda _f: "RAT_SESSION_ACTIVE observed within past 30 minutes"),
+    ("R02_IMPOSSIBLE_TRAVEL", lambda f, _c: f.get("impossible_travel_kmh", 0.0) > 800.0, lambda f: f"Login jump speed {f.get('impossible_travel_kmh', 0.0):,.0f} km/h (>800 km/h)"),
+    ("R03_ROOTED_EMULATOR", lambda f, _c: f.get("rooted_or_emulator_flag", 0.0) >= 1.0, lambda _f: "Rooted device, emulator, or RAT overlay fingerprint detected"),
+    ("R04_NEW_BEN_RAPID_DRAIN", lambda f, _c: f.get("mins_since_new_beneficiary", 9999.0) <= 15.0 and f.get("outflow_1h", 0.0) >= 25000.0, lambda f: f"New beneficiary {f.get('mins_since_new_beneficiary', 9999.0):.1f}m ago with INR {f.get('outflow_1h', 0.0):,.0f} outflow/1h"),
+    ("R05_DORMANT_PASS_THROUGH", lambda f, _c: f.get("dormancy_break_flag", 0.0) >= 1.0 or (f.get("pass_through_ratio_1h", 0.0) >= 0.85 and f.get("inflow_1h", 0.0) >= 40000.0), lambda f: f"Dormancy break={int(f.get('dormancy_break_flag', 0))}, pass_through_1h={f.get('pass_through_ratio_1h', 0.0):.2f}"),
+    ("R06_STRUCTURING_NEAR_50K", lambda f, _c: f.get("near_threshold_50k_count_24h", 0.0) >= 2.0, lambda f: f"{int(f.get('near_threshold_50k_count_24h', 0.0))} transfers in INR 45k-49.8k band (24h)"),
+    ("R07_HIGH_FAN_IN_24H", lambda f, _c: f.get("fan_in_24h", 0.0) >= 3.0, lambda f: f"{int(f.get('fan_in_24h', 0.0))} unique senders in 24h"),
+    ("R08_VPN_OR_TOR_ACTIVE", lambda f, _c: f.get("vpn_tor_active_30m", 0.0) >= 1.0, lambda _f: "VPN/Tor login detected within past 30 minutes"),
+    ("R09_SHARED_DEVICE_FARM", lambda f, _c: f.get("accounts_sharing_device", 1.0) >= 3.0, lambda f: f"{int(f.get('accounts_sharing_device', 1.0))} accounts share device fingerprint"),
+    ("R10_SHARED_PROXY_IP", lambda f, _c: f.get("accounts_sharing_ip_24h", 1.0) >= 3.0, lambda f: f"{int(f.get('accounts_sharing_ip_24h', 1.0))} accounts logged in from same IP (24h)"),
+    ("R11_SUSPECT_REGISTRY_HIT", lambda f, _c: f.get("suspect_registry_hit_flag", 0.0) >= 1.0, lambda _f: "Matched I4C, bank consortium, or internal fraud registry"),
+    ("R12_INCOME_SPIKE_RATIO", lambda f, _c: f.get("amount_to_income_ratio", 0.0) >= 2.5, lambda f: f"Transaction amount is {f.get('amount_to_income_ratio', 0.0):.2f}x declared monthly income"),
+    ("R13_CIRCULAR_LAYERING", lambda f, c: c or f.get("cycle_participation_flag", 0.0) >= 1.0, lambda _f: "Account participates in a rapid 3-to-6-hop circular transfer loop"),
+)
+
+
 def evaluate_rules(
     features: Dict[str, float],
     in_cycle: bool = False,
 ) -> Tuple[float, List[Dict[str, Any]]]:
     """Evaluate all 13 deterministic rules and return (capped_score_0_100, triggered_rules)."""
-    hits: List[Dict[str, Any]] = []
-
-    if features.get("rat_active_30m", 0.0) >= 1.0:
-        hits.append(_hit("R01_RAT_ACTIVE", "RAT_SESSION_ACTIVE observed within past 30 minutes"))
-
-    travel = features.get("impossible_travel_kmh", 0.0)
-    if travel > 800.0:
-        hits.append(_hit("R02_IMPOSSIBLE_TRAVEL", f"Login jump speed {travel:,.0f} km/h (>800 km/h)"))
-
-    if features.get("rooted_or_emulator_flag", 0.0) >= 1.0:
-        hits.append(_hit("R03_ROOTED_EMULATOR", "Rooted device, emulator, or RAT overlay fingerprint detected"))
-
-    mins_nb = features.get("mins_since_new_beneficiary", 9999.0)
-    out_1h = features.get("outflow_1h", 0.0)
-    if mins_nb <= 15.0 and out_1h >= 25000.0:
-        hits.append(_hit("R04_NEW_BEN_RAPID_DRAIN", f"New beneficiary {mins_nb:.1f}m ago with INR {out_1h:,.0f} outflow/1h"))
-
-    ptr = features.get("pass_through_ratio_1h", 0.0)
-    if features.get("dormancy_break_flag", 0.0) >= 1.0 or (ptr >= 0.85 and features.get("inflow_1h", 0.0) >= 40000.0):
-        hits.append(_hit("R05_DORMANT_PASS_THROUGH", f"Dormancy break={int(features.get('dormancy_break_flag', 0))}, pass_through_1h={ptr:.2f}"))
-
-    near_50k = features.get("near_threshold_50k_count_24h", 0.0)
-    if near_50k >= 2.0:
-        hits.append(_hit("R06_STRUCTURING_NEAR_50K", f"{int(near_50k)} transfers in INR 45k-49.8k band (24h)"))
-
-    fan_in = features.get("fan_in_24h", 0.0)
-    if fan_in >= 3.0:
-        hits.append(_hit("R07_HIGH_FAN_IN_24H", f"{int(fan_in)} unique senders in 24h"))
-
-    if features.get("vpn_tor_active_30m", 0.0) >= 1.0:
-        hits.append(_hit("R08_VPN_OR_TOR_ACTIVE", "VPN/Tor login detected within past 30 minutes"))
-
-    dev_share = features.get("accounts_sharing_device", 1.0)
-    if dev_share >= 3.0:
-        hits.append(_hit("R09_SHARED_DEVICE_FARM", f"{int(dev_share)} accounts share device fingerprint"))
-
-    ip_share = features.get("accounts_sharing_ip_24h", 1.0)
-    if ip_share >= 3.0:
-        hits.append(_hit("R10_SHARED_PROXY_IP", f"{int(ip_share)} accounts logged in from same IP (24h)"))
-
-    if features.get("suspect_registry_hit_flag", 0.0) >= 1.0:
-        hits.append(_hit("R11_SUSPECT_REGISTRY_HIT", "Matched I4C, bank consortium, or internal fraud registry"))
-
-    income_ratio = features.get("amount_to_income_ratio", 0.0)
-    if income_ratio >= 2.5:
-        hits.append(_hit("R12_INCOME_SPIKE_RATIO", f"Transaction amount is {income_ratio:.2f}x declared monthly income"))
-
-    if in_cycle or features.get("cycle_participation_flag", 0.0) >= 1.0:
-        hits.append(_hit("R13_CIRCULAR_LAYERING", "Account participates in a rapid 3-to-6-hop circular transfer loop"))
-
+    hits = [_hit(rid, ev_fn(features)) for rid, pred, ev_fn in _RULE_CHECKS if pred(features, in_cycle)]
     score = min(100.0, sum(h["weight"] for h in hits))
     return round(float(score), 2), hits

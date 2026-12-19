@@ -38,6 +38,15 @@ class Neo4jService:
             return
         self._connect()
 
+    def _dispose_driver(self) -> None:
+        if self.driver is None:
+            return
+        try:
+            self.driver.close()
+        except (OSError, RuntimeError) as exc:
+            logger.debug("Ignoring error closing Neo4j driver: %s", exc)
+        self.driver = None
+
     def _connect(self) -> bool:
         if GraphDatabase is None:
             self.available = False
@@ -46,34 +55,17 @@ class Neo4jService:
         if self._last_failed_connect and (now - self._last_failed_connect) < self._retry_cooldown_s:
             return False
         try:
-            if self.driver is not None:
-                try:
-                    self.driver.close()
-                except Exception as exc:
-                    logger.debug("Ignoring error closing stale Neo4j driver: %s", exc)
-                self.driver = None
-
-            self.driver = GraphDatabase.driver(
-                self.uri,
-                auth=(self.user, self.password),
-                connection_timeout=1.5,
-            )
+            self._dispose_driver()
+            self.driver = GraphDatabase.driver(self.uri, auth=(self.user, self.password), connection_timeout=1.5)
             with self.driver.session(database=self.database) as session:
                 session.run("RETURN 1").single()
-            self.available = True
-            self._last_failed_connect = 0.0
+            self.available, self._last_failed_connect = True, 0.0
             self._ensure_constraints()
             return True
-        except Exception as exc:
+        except (OSError, RuntimeError, ValueError) as exc:
             logger.debug("Neo4j unavailable at %s: %s", self.uri, type(exc).__name__)
-            if self.driver is not None:
-                try:
-                    self.driver.close()
-                except Exception as close_exc:
-                    logger.debug("Ignoring close failure: %s", close_exc)
-                self.driver = None
-            self.available = False
-            self._last_failed_connect = time.monotonic()
+            self._dispose_driver()
+            self.available, self._last_failed_connect = False, time.monotonic()
             return False
 
     def close(self) -> None:
@@ -219,53 +211,26 @@ class Neo4jService:
         }
         return {"blocked": rel_status == "BLOCKED", "reason": blocked_reason, "transaction": tx}
 
+    @staticmethod
+    def _node_entry(node_id: str, status: Any, risk: Any) -> Dict[str, Any]:
+        return {"id": node_id, "status": status or "ACTIVE", "risk_score": int(risk or 0)}
+
     def fetch_graph(self) -> Dict[str, List[Dict[str, Any]]]:
         rows = self._run(
-            """
-            MATCH (a:Account)
-            OPTIONAL MATCH (a)-[r:TRANSFERRED_TO]->(b:Account)
-            RETURN a.account_id AS a_id,
-                   a.status AS a_status,
-                   coalesce(a.risk_score, 0) AS a_risk,
-                   b.account_id AS b_id,
-                   b.status AS b_status,
-                   coalesce(b.risk_score, 0) AS b_risk,
-                   r.txn_id AS txn_id,
-                   r.amount AS amount,
-                   r.timestamp AS rel_ts,
-                   r.status AS rel_status,
-                   r.risk_score AS rel_risk
-            """
+            "MATCH (a:Account) OPTIONAL MATCH (a)-[r:TRANSFERRED_TO]->(b:Account) "
+            "RETURN a.account_id AS a_id, a.status AS a_status, coalesce(a.risk_score, 0) AS a_risk, "
+            "b.account_id AS b_id, b.status AS b_status, coalesce(b.risk_score, 0) AS b_risk, "
+            "r.txn_id AS txn_id, r.amount AS amount, r.timestamp AS rel_ts, r.status AS rel_status, r.risk_score AS rel_risk"
         )
-
         nodes: Dict[str, Dict[str, Any]] = {}
         edges: List[Dict[str, Any]] = []
         for row in rows:
-            a_id = row["a_id"]
-            nodes[a_id] = {
-                "id": a_id,
-                "status": row.get("a_status") or "ACTIVE",
-                "risk_score": int(row.get("a_risk") or 0),
-            }
-            b_id = row.get("b_id")
+            a_id, b_id = row["a_id"], row.get("b_id")
+            nodes[a_id] = self._node_entry(a_id, row.get("a_status"), row.get("a_risk"))
             if b_id:
-                nodes[b_id] = {
-                    "id": b_id,
-                    "status": row.get("b_status") or "ACTIVE",
-                    "risk_score": int(row.get("b_risk") or 0),
-                }
-            if row.get("txn_id") and b_id:
-                edges.append(
-                    {
-                        "source": a_id,
-                        "target": b_id,
-                        "txn_id": row["txn_id"],
-                        "amount": float(row.get("amount") or 0.0),
-                        "timestamp": row.get("rel_ts"),
-                        "status": row.get("rel_status") or "APPROVED",
-                        "risk_score": int(row.get("rel_risk") or 0),
-                    }
-                )
+                nodes[b_id] = self._node_entry(b_id, row.get("b_status"), row.get("b_risk"))
+            if b_id and row.get("txn_id"):
+                edges.append({"source": a_id, "target": b_id, "txn_id": row["txn_id"], "amount": float(row.get("amount") or 0.0), "timestamp": row.get("rel_ts"), "status": row.get("rel_status") or "APPROVED", "risk_score": int(row.get("rel_risk") or 0)})
         return {"nodes": list(nodes.values()), "edges": edges}
 
 

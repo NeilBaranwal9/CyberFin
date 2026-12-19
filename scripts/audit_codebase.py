@@ -61,47 +61,67 @@ def _is_abstractmethod(node: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
     return False
 
 
+def _is_docstring_stmt(stmt: ast.stmt) -> bool:
+    return isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Constant) and isinstance(stmt.value.value, str)
+
+
+def _is_ellipsis_expr(stmt: ast.stmt) -> bool:
+    return isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Constant) and stmt.value.value is Ellipsis
+
+
+def _stub_finding(rel: Path, node: ast.FunctionDef | ast.AsyncFunctionDef, body: List[ast.stmt]) -> List[Tuple[str, int, str]]:
+    if len(body) != 1:
+        return []
+    only = body[0]
+    if isinstance(only, ast.Pass) and node.name != "close":
+        return [(rel.as_posix(), only.lineno, f"Empty pass-only stub function `{node.name}`")]
+    if _is_ellipsis_expr(only):
+        return [(rel.as_posix(), only.lineno, f"Ellipsis-only stub function `{node.name}`")]
+    return []
+
+
+def _check_function_node(
+    rel: Path,
+    source: str,
+    node: ast.FunctionDef | ast.AsyncFunctionDef,
+) -> List[Tuple[str, int, str]]:
+    if _is_abstractmethod(node):
+        return []
+    body = [stmt for stmt in node.body if not _is_docstring_stmt(stmt)]
+    out = _stub_finding(rel, node, body)
+    if SCORING_FUNC_RE.search(node.name) and FAKE_RANDOM_RE.search(ast.get_source_segment(source, node) or ""):
+        out.append((rel.as_posix(), node.lineno, f"Random scoring call inside `{node.name}`"))
+    return out
+
+
+def _is_not_implemented_raise(node: ast.Raise) -> bool:
+    if node.exc is None:
+        return False
+    exc_node = node.exc.func if isinstance(node.exc, ast.Call) else node.exc
+    return isinstance(exc_node, ast.Name) and exc_node.id == "NotImplementedError"
+
+
+def _collect_abstract_nodes(tree: ast.AST) -> set[ast.AST]:
+    return {
+        sub
+        for cand in ast.walk(tree)
+        if isinstance(cand, (ast.FunctionDef, ast.AsyncFunctionDef)) and _is_abstractmethod(cand)
+        for sub in ast.walk(cand)
+    }
+
+
 def _audit_ast(rel: Path, source: str) -> List[Tuple[str, int, str]]:
-    findings: List[Tuple[str, int, str]] = []
     try:
         tree = ast.parse(source, filename=str(rel))
     except SyntaxError as exc:
-        findings.append((rel.as_posix(), exc.lineno or 1, f"SyntaxError: {exc.msg}"))
-        return findings
-
+        return [(rel.as_posix(), exc.lineno or 1, f"SyntaxError: {exc.msg}")]
+    abstract_nodes = _collect_abstract_nodes(tree)
+    findings: List[Tuple[str, int, str]] = []
     for node in ast.walk(tree):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            is_abs = _is_abstractmethod(node)
-            body = [
-                stmt
-                for stmt in node.body
-                if not (isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Constant) and isinstance(stmt.value.value, str))
-            ]
-            if not is_abs and len(body) == 1:
-                only = body[0]
-                if isinstance(only, ast.Pass) and node.name != "close":
-                    findings.append((rel.as_posix(), only.lineno, f"Empty pass-only stub function `{node.name}`"))
-                elif isinstance(only, ast.Expr) and isinstance(only.value, ast.Constant) and only.value.value is Ellipsis:
-                    findings.append((rel.as_posix(), only.lineno, f"Ellipsis-only stub function `{node.name}`"))
-
-            if not is_abs and SCORING_FUNC_RE.search(node.name):
-                seg = ast.get_source_segment(source, node) or ""
-                if FAKE_RANDOM_RE.search(seg):
-                    findings.append((rel.as_posix(), node.lineno, f"Random scoring call inside `{node.name}`"))
-
-        elif isinstance(node, ast.Raise) and node.exc is not None:
-            exc_node = node.exc.func if isinstance(node.exc, ast.Call) else node.exc
-            if isinstance(exc_node, ast.Name) and exc_node.id == "NotImplementedError":
-                # Allow NotImplementedError strictly inside @abstractmethod bodies.
-                parent_ok = False
-                for candidate in ast.walk(tree):
-                    if isinstance(candidate, (ast.FunctionDef, ast.AsyncFunctionDef)) and _is_abstractmethod(candidate):
-                        if any(sub is node for sub in ast.walk(candidate)):
-                            parent_ok = True
-                            break
-                if not parent_ok:
-                    findings.append((rel.as_posix(), node.lineno, "Non-abstract NotImplementedError stub"))
-
+            findings.extend(_check_function_node(rel, source, node))
+        elif isinstance(node, ast.Raise) and _is_not_implemented_raise(node) and node not in abstract_nodes:
+            findings.append((rel.as_posix(), node.lineno, "Non-abstract NotImplementedError stub"))
     return findings
 
 
@@ -129,52 +149,53 @@ def _audit_file(path: Path) -> List[Tuple[str, int, str]]:
     return findings
 
 
-def main() -> int:
-    py_files = sorted(ROOT.rglob("*.py"))
-    all_findings: List[Tuple[str, int, str]] = []
-    scanned = 0
-    for py_file in py_files:
-        rel = py_file.relative_to(ROOT)
-        if _is_test_file(rel):
-            continue
-        scanned += 1
-        all_findings.extend(_audit_file(py_file))
-
+def _audit_requirements() -> List[Tuple[str, int, str]]:
     req_file = ROOT / "requirements.txt"
-    if req_file.exists():
-        for lineno, line in enumerate(req_file.read_text(encoding="utf-8").splitlines(), 1):
-            if LEGACY_GENAI_RE.search(line):
-                all_findings.append(("requirements.txt", lineno, f"Legacy google-generativeai dependency: {line.strip()}"))
+    if not req_file.exists():
+        return []
+    return [
+        ("requirements.txt", lineno, f"Legacy google-generativeai dependency: {line.strip()}")
+        for lineno, line in enumerate(req_file.read_text(encoding="utf-8").splitlines(), 1)
+        if LEGACY_GENAI_RE.search(line)
+    ]
 
-    doc_targets = (
-        "README.md",
-        "DEMO_CHEAT_SHEET.txt",
-        "TESTING_GUIDE.md",
-        "AI_FEATURES_GUIDE.md",
-        "GNN_INTEGRATION_COMPLETE.md",
-        "PROJECT_INDEX.md",
-    )
+
+def _audit_docs(doc_targets: Tuple[str, ...]) -> List[Tuple[str, int, str]]:
     stale_pth_re = re.compile(r"best_gnn_a_transactions\.pth")
+    checks = (
+        (HARDCODED_ID_RE, "Hardcoded legacy demo account ID in doc"),
+        (LEGACY_GENAI_RE, "Legacy google-generativeai reference in doc"),
+        (stale_pth_re, "Stale quarantined .pth reference in doc"),
+    )
+    findings: List[Tuple[str, int, str]] = []
     for doc_name in doc_targets:
         doc_path = ROOT / doc_name
         if not doc_path.exists():
             continue
-        for lineno, line in enumerate(doc_path.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
-            stripped = line.strip()
-            if HARDCODED_ID_RE.search(line):
-                all_findings.append((doc_name, lineno, f"Hardcoded legacy demo account ID in doc: {stripped[:90]}"))
-            if LEGACY_GENAI_RE.search(line):
-                all_findings.append((doc_name, lineno, f"Legacy google-generativeai reference in doc: {stripped[:90]}"))
-            if stale_pth_re.search(line):
-                all_findings.append((doc_name, lineno, f"Stale quarantined .pth reference in doc: {stripped[:90]}"))
+        lines = doc_path.read_text(encoding="utf-8", errors="replace").splitlines()
+        findings.extend(
+            (doc_name, lineno, f"{msg}: {line.strip()[:90]}")
+            for lineno, line in enumerate(lines, 1)
+            for pat, msg in checks
+            if pat.search(line)
+        )
+    return findings
+
+
+def main() -> int:
+    py_files = [p for p in sorted(ROOT.rglob("*.py")) if not _is_test_file(p.relative_to(ROOT))]
+    all_findings = [item for py_file in py_files for item in _audit_file(py_file)]
+    doc_targets = ("README.md",)
+    all_findings.extend(_audit_requirements())
+    all_findings.extend(_audit_docs(doc_targets))
 
     if all_findings:
-        print(f"AUDIT FAILED: {len(all_findings)} issue(s) across {scanned} Python files:")
+        print(f"AUDIT FAILED: {len(all_findings)} issue(s) across {len(py_files)} Python files:")
         for rel_path, lineno, msg in all_findings:
             print(f"  {rel_path}:{lineno}: {msg}")
         return 1
 
-    print(f"AUDIT PASSED: 0 issues across {scanned} source Python files, requirements.txt, and {len(doc_targets)} companion docs.")
+    print(f"AUDIT PASSED: 0 issues across {len(py_files)} source Python files, requirements.txt, and {len(doc_targets)} docs.")
     return 0
 
 

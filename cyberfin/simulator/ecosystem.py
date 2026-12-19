@@ -238,211 +238,109 @@ class AdversarialEcosystemSimulator:
         self._account_income[account_id] = monthly_income
         return account_id
 
-    def generate(self) -> Dict[str, Any]:
-        """Build all accounts, devices, cyber events, transactions, and suspect registry rows."""
-        idx = 0
-        benign_salaried: List[str] = []
-        benign_students: List[str] = []
-        benign_biz: List[str] = []
-        benign_retirees: List[str] = []
-        merchants: List[str] = []
-        travelers: List[str] = []
-
-        # 86.47% Benign (588 accounts including 48 hard negatives)
-        for _ in range(300):
+    def _spawn_cohort(
+        self,
+        idx: int,
+        count: int,
+        persona: str,
+        typology: str,
+        is_mule: bool,
+        kyc_choices: List[str],
+        ch_choices: List[str],
+        age_range: Tuple[int, int],
+        income_range: Tuple[float, float],
+        *,
+        is_rooted: bool = False,
+    ) -> Tuple[List[str], int]:
+        group: List[str] = []
+        for _ in range(count):
             acc = self._create_account(
-                idx, "SALARIED", "BENIGN", False,
-                self.rng.choice(["FULL_KYC", "FULL_KYC", "EKYC_VIDEO"]),
-                self.rng.choice(["BRANCH", "MOBILE_APP", "WEB_PORTAL"]),
-                self.rng.randint(180, 1800),
-                self.rng.uniform(35000, 180000),
+                idx, persona, typology, is_mule,
+                self.rng.choice(kyc_choices),
+                self.rng.choice(ch_choices),
+                self.rng.randint(*age_range),
+                self.rng.uniform(*income_range),
             )
-            self._account_devices[acc] = self._make_device()
-            benign_salaried.append(acc)
+            self._account_devices[acc] = self._make_device(is_rooted=is_rooted)
+            group.append(acc)
             idx += 1
+        return group, idx
 
-        for _ in range(110):
-            acc = self._create_account(
-                idx, "STUDENT", "BENIGN", False,
-                self.rng.choice(["EKYC_VIDEO", "MIN_KYC", "FULL_KYC"]),
-                "MOBILE_APP",
-                self.rng.randint(60, 720),
-                self.rng.uniform(8000, 28000),
-            )
-            self._account_devices[acc] = self._make_device()
-            benign_students.append(acc)
-            idx += 1
-
-        for _ in range(80):
-            acc = self._create_account(
-                idx, "SMALL_BUSINESS", "BENIGN", False,
-                "FULL_KYC",
-                self.rng.choice(["BRANCH", "WEB_PORTAL"]),
-                self.rng.randint(240, 2200),
-                self.rng.uniform(80000, 350000),
-            )
-            self._account_devices[acc] = self._make_device()
-            benign_biz.append(acc)
-            idx += 1
-
-        for _ in range(50):
-            acc = self._create_account(
-                idx, "RETIREE", "BENIGN", False,
-                "FULL_KYC",
-                "BRANCH",
-                self.rng.randint(900, 3600),
-                self.rng.uniform(22000, 70000),
-            )
-            self._account_devices[acc] = self._make_device()
-            benign_retirees.append(acc)
-            idx += 1
-
-        # Hard Negative 1: High-volume benign merchants (28 accounts)
-        for _ in range(28):
-            acc = self._create_account(
-                idx, "MERCHANT", "HARD_NEGATIVE_MERCHANT", False,
-                "FULL_KYC",
-                self.rng.choice(["BRANCH", "WEB_PORTAL"]),
-                self.rng.randint(400, 2400),
-                self.rng.uniform(120000, 600000),
-            )
-            self._account_devices[acc] = self._make_device()
-            merchants.append(acc)
-            idx += 1
-
-        # Hard Negative 2: Frequent legitimate business travelers (20 accounts)
-        for _ in range(20):
-            acc = self._create_account(
-                idx, "BUSINESS_TRAVELER", "HARD_NEGATIVE_TRAVELER", False,
-                "FULL_KYC",
-                self.rng.choice(["BRANCH", "MOBILE_APP"]),
-                self.rng.randint(360, 2000),
-                self.rng.uniform(150000, 500000),
-            )
-            self._account_devices[acc] = self._make_device()
-            travelers.append(acc)
-            idx += 1
-
-        # 13.53% Money Mules (92 accounts across 5 typologies)
-        dormant_mules: List[str] = []
-        for _ in range(18):
-            acc = self._create_account(
-                idx, "JOB_SEEKER", "DORMANT_PASSTHROUGH", True,
-                self.rng.choice(["MIN_KYC", "EKYC_VIDEO"]),
-                self.rng.choice(["MOBILE_APP", "AGENT_ASSISTED"]),
-                self.rng.randint(150, 850),
-                self.rng.uniform(12000, 32000),
-            )
-            self._account_devices[acc] = self._make_device()
-            dormant_mules.append(acc)
-            idx += 1
-
-        smurf_feeders: List[str] = []
-        for _ in range(15):
-            acc = self._create_account(
-                idx, "RECRUITED_MULE", "SMURFING_FUNNEL", True,
-                self.rng.choice(["MIN_KYC", "EKYC_VIDEO", "BASIC_KYC"]),
-                self.rng.choice(["AGENT_ASSISTED", "MOBILE_APP"]),
-                self.rng.randint(25, 380),
-                self.rng.uniform(15000, 48000),
-            )
-            self._account_devices[acc] = self._make_device()
-            smurf_feeders.append(acc)
-            idx += 1
-
-        smurf_aggregators: List[str] = []
-        for _ in range(3):
-            acc = self._create_account(
-                idx, "AGGREGATOR", "SMURFING_FUNNEL", True,
-                self.rng.choice(["MIN_KYC", "EKYC_VIDEO"]),
-                "WEB_PORTAL",
-                self.rng.randint(45, 280),
-                self.rng.uniform(40000, 95000),
-            )
-            self._account_devices[acc] = self._make_device(is_rooted=False)
-            smurf_aggregators.append(acc)
-            idx += 1
-
-        rat_mules: List[str] = []
-        for _ in range(15):
-            acc = self._create_account(
-                idx, "SALARIED", "RAT_ACCOUNT_TAKEOVER", True,
-                self.rng.choice(["FULL_KYC", "EKYC_VIDEO"]),
-                "MOBILE_APP",
-                self.rng.randint(220, 1600),
-                self.rng.uniform(45000, 160000),
-            )
-            self._account_devices[acc] = self._make_device()
-            rat_mules.append(acc)
-            idx += 1
-
-        circular_mules: List[str] = []
-        for _ in range(15):
-            acc = self._create_account(
-                idx, "SHELL_TRADER", "CIRCULAR_LAYERING", True,
-                self.rng.choice(["EKYC_VIDEO", "FULL_KYC", "MIN_KYC"]),
-                self.rng.choice(["WEB_PORTAL", "AGENT_ASSISTED"]),
-                self.rng.randint(30, 420),
-                self.rng.uniform(30000, 110000),
-            )
-            self._account_devices[acc] = self._make_device()
-            circular_mules.append(acc)
-            idx += 1
-
-        # Shared-infra farms: Farm 1 (14 accounts), Farm 2 (12 accounts)
+    def _spawn_farm_groups(self, idx: int) -> Tuple[List[Tuple[List[str], List[str], List[str], str]], int]:
         farm_groups: List[Tuple[List[str], List[str], List[str], str]] = []
         for farm_size, pin_info in [(14, HOTSPOT_PINS[0]), (12, HOTSPOT_PINS[1])]:
-            shared_devs = [
-                self._make_device(is_emulator=True, is_rooted=True),
-                self._make_device(is_emulator=False, is_rooted=True),
-            ]
+            shared_devs = [self._make_device(is_emulator=True, is_rooted=True), self._make_device(is_emulator=False, is_rooted=True)]
             shared_ips = [self._rand_ip("185"), self._rand_ip("45")]
             members: List[str] = []
             for _ in range(farm_size):
                 acc = self._create_account(
                     idx, "MULE_FARM", "SHARED_INFRA_MULE_FARM", True,
-                    self.rng.choice(["MIN_KYC", "BASIC_KYC"]),
-                    "AGENT_ASSISTED",
-                    self.rng.randint(5, 95),
-                    self.rng.uniform(15000, 38000),
-                    home_override=pin_info,
+                    self.rng.choice(["MIN_KYC", "BASIC_KYC"]), "AGENT_ASSISTED",
+                    self.rng.randint(5, 95), self.rng.uniform(15000, 38000), home_override=pin_info,
                 )
                 self._account_devices[acc] = self.rng.choice(shared_devs)
                 members.append(acc)
                 idx += 1
             farm_groups.append((members, shared_devs, shared_ips, pin_info[1]))
+        return farm_groups, idx
+
+    def generate(self) -> Dict[str, Any]:
+        """Build all accounts, devices, cyber events, transactions, and suspect registry rows."""
+        benign_salaried, idx = self._spawn_cohort(0, 300, "SALARIED", "BENIGN", False, ["FULL_KYC", "FULL_KYC", "EKYC_VIDEO"], ["BRANCH", "MOBILE_APP", "WEB_PORTAL"], (180, 1800), (35000, 180000))
+        benign_students, idx = self._spawn_cohort(idx, 110, "STUDENT", "BENIGN", False, ["EKYC_VIDEO", "MIN_KYC", "FULL_KYC"], ["MOBILE_APP"], (60, 720), (8000, 28000))
+        benign_biz, idx = self._spawn_cohort(idx, 80, "SMALL_BUSINESS", "BENIGN", False, ["FULL_KYC"], ["BRANCH", "WEB_PORTAL"], (240, 2200), (80000, 350000))
+        benign_retirees, idx = self._spawn_cohort(idx, 50, "RETIREE", "BENIGN", False, ["FULL_KYC"], ["BRANCH"], (900, 3600), (22000, 70000))
+        merchants, idx = self._spawn_cohort(idx, 28, "MERCHANT", "HARD_NEGATIVE_MERCHANT", False, ["FULL_KYC"], ["BRANCH", "WEB_PORTAL"], (400, 2400), (120000, 600000))
+        travelers, idx = self._spawn_cohort(idx, 20, "BUSINESS_TRAVELER", "HARD_NEGATIVE_TRAVELER", False, ["FULL_KYC"], ["BRANCH", "MOBILE_APP"], (360, 2000), (150000, 500000))
+
+        dormant_mules, idx = self._spawn_cohort(idx, 18, "JOB_SEEKER", "DORMANT_PASSTHROUGH", True, ["MIN_KYC", "EKYC_VIDEO"], ["MOBILE_APP", "AGENT_ASSISTED"], (150, 850), (12000, 32000))
+        smurf_feeders, idx = self._spawn_cohort(idx, 15, "RECRUITED_MULE", "SMURFING_FUNNEL", True, ["MIN_KYC", "EKYC_VIDEO", "BASIC_KYC"], ["AGENT_ASSISTED", "MOBILE_APP"], (25, 380), (15000, 48000))
+        smurf_aggregators, idx = self._spawn_cohort(idx, 3, "AGGREGATOR", "SMURFING_FUNNEL", True, ["MIN_KYC", "EKYC_VIDEO"], ["WEB_PORTAL"], (45, 280), (40000, 95000), is_rooted=False)
+        rat_mules, idx = self._spawn_cohort(idx, 15, "SALARIED", "RAT_ACCOUNT_TAKEOVER", True, ["FULL_KYC", "EKYC_VIDEO"], ["MOBILE_APP"], (220, 1600), (45000, 160000))
+        circular_mules, idx = self._spawn_cohort(idx, 15, "SHELL_TRADER", "CIRCULAR_LAYERING", True, ["EKYC_VIDEO", "FULL_KYC", "MIN_KYC"], ["WEB_PORTAL", "AGENT_ASSISTED"], (30, 420), (30000, 110000))
+        farm_groups, _ = self._spawn_farm_groups(idx)
 
         benign_pool = benign_salaried + benign_students + benign_biz + benign_retirees
-
-        # ---- Benign background traffic (dense enough for 29.5-day legacy CSV >= 10k events) ----
         self._simulate_benign_population(benign_salaried, benign_pool, merchants, tx_range=(10, 17), evt_range=(36, 48))
         self._simulate_benign_population(benign_students, benign_pool, merchants, tx_range=(8, 13), evt_range=(28, 38))
         self._simulate_benign_population(benign_biz, benign_pool, merchants, tx_range=(14, 22), evt_range=(36, 46))
         self._simulate_benign_population(benign_retirees, benign_pool, merchants, tx_range=(6, 10), evt_range=(22, 30))
         self._simulate_hard_negative_merchants(merchants, benign_pool)
         self._simulate_hard_negative_travelers(travelers, benign_pool, merchants)
-
-        # ---- 5 Money Mule Typologies ----
         self._simulate_dormant_passthrough(dormant_mules, benign_pool, smurf_aggregators)
         self._simulate_smurfing_funnel(smurf_feeders, smurf_aggregators, benign_pool, circular_mules)
         self._simulate_rat_ato(rat_mules, benign_pool, smurf_aggregators, circular_mules)
         self._simulate_circular_layering(circular_mules)
         self._simulate_mule_farms(farm_groups, smurf_aggregators, benign_pool)
-
-        # ---- Suspect Registry (I4C / Bank Consortium / Internal Fraud) ----
         self._seed_suspect_registry(farm_groups, smurf_aggregators, rat_mules, benign_pool)
 
-        # Keep chronological order
         self.cyber_events.sort(key=lambda e: (e["timestamp"], e["event_id"]))
         self.transactions.sort(key=lambda t: (t["timestamp"], t["tx_id"]))
+        return {"accounts": self.accounts, "devices": self.devices, "cyber_events": self.cyber_events, "transactions": self.transactions, "suspect_registry": self.suspect_registry}
 
-        return {
-            "accounts": self.accounts,
-            "devices": self.devices,
-            "cyber_events": self.cyber_events,
-            "transactions": self.transactions,
-            "suspect_registry": self.suspect_registry,
-        }
+    def _emit_benign_event(self, acc: str, dev_id: str, base_ip: str, home_city: str) -> None:
+        ts = self.start_time + timedelta(minutes=self.rng.randint(0, self.days * 1440 - 60))
+        roll = self.rng.random()
+        if roll < 0.04:
+            self._add_cyber(acc, dev_id, "LOGIN_FAILED", ts, base_ip, home_city, False, self.rng.uniform(0.18, 0.42))
+        elif roll < 0.065:
+            self._add_cyber(acc, dev_id, "PASSWORD_RESET", ts, base_ip, home_city, False, self.rng.uniform(0.15, 0.35))
+        elif roll < 0.095:
+            self._add_cyber(acc, dev_id, "NEW_BENEFICIARY", ts, base_ip, home_city, False, self.rng.uniform(0.12, 0.30))
+        elif roll < 0.115:
+            self._add_cyber(acc, dev_id, "VPN_TOR_LOGIN", ts, self._rand_ip("172"), home_city, True, self.rng.uniform(0.25, 0.50))
+        else:
+            self._add_cyber(acc, dev_id, "LOGIN_SUCCESS", ts, base_ip, home_city, False, self.rng.uniform(0.01, 0.18))
+
+    def _emit_benign_tx(self, acc: str, dev_id: str, base_ip: str, income: float, benign_pool: List[str], merchants: List[str]) -> None:
+        ts = self.start_time + timedelta(minutes=self.rng.randint(0, self.days * 1440 - 60))
+        amt = self.rng.uniform(45000, 49800) if self.rng.random() < 0.06 else self.rng.uniform(250, min(65000, max(3500, income * 0.45)))
+        if self.rng.random() < 0.38 and merchants:
+            receiver, channel = self.rng.choice(merchants), "UPI"
+        else:
+            peers = [p for p in benign_pool if p != acc]
+            receiver, channel = self.rng.choice(peers), self.rng.choice(["UPI", "IMPS", "NEFT"])
+        self._add_tx(acc, receiver, amt, channel, ts, dev_id, base_ip)
 
     def _simulate_benign_population(
         self,
@@ -453,52 +351,11 @@ class AdversarialEcosystemSimulator:
         evt_range: Tuple[int, int],
     ) -> None:
         for acc in accounts:
-            home_city = self._account_city[acc][0]
-            dev_id = self._account_devices[acc]
-            base_ip = self._rand_ip("103")
-            income = self._account_income[acc]
-            n_evts = self.rng.randint(*evt_range)
-
-            for _ in range(n_evts):
-                ts = self.start_time + timedelta(minutes=self.rng.randint(0, self.days * 1440 - 60))
-                roll = self.rng.random()
-                if roll < 0.04:
-                    evt_type = "LOGIN_FAILED"
-                    anom = self.rng.uniform(0.18, 0.42)
-                elif roll < 0.065:
-                    evt_type = "PASSWORD_RESET"
-                    anom = self.rng.uniform(0.15, 0.35)
-                elif roll < 0.095:
-                    evt_type = "NEW_BENEFICIARY"
-                    anom = self.rng.uniform(0.12, 0.30)
-                elif roll < 0.115:
-                    # Realistic benign corporate/privacy VPN noise
-                    evt_type = "VPN_TOR_LOGIN"
-                    anom = self.rng.uniform(0.25, 0.50)
-                    self._add_cyber(acc, dev_id, evt_type, ts, self._rand_ip("172"), home_city, True, anom)
-                    continue
-                else:
-                    evt_type = "LOGIN_SUCCESS"
-                    anom = self.rng.uniform(0.01, 0.18)
-                self._add_cyber(acc, dev_id, evt_type, ts, base_ip, home_city, False, anom)
-
-            n_tx = self.rng.randint(*tx_range)
-            for _ in range(n_tx):
-                ts = self.start_time + timedelta(minutes=self.rng.randint(0, self.days * 1440 - 60))
-                # Realistic overlap: small businesses/salaried occasionally pay near-50k rent/invoices
-                if self.rng.random() < 0.06:
-                    amt = self.rng.uniform(45000, 49800)
-                else:
-                    amt = self.rng.uniform(250, min(65000, max(3500, income * 0.45)))
-                if self.rng.random() < 0.38 and merchants:
-                    receiver = self.rng.choice(merchants)
-                    channel = "UPI"
-                else:
-                    receiver = self.rng.choice(benign_pool)
-                    while receiver == acc:
-                        receiver = self.rng.choice(benign_pool)
-                    channel = self.rng.choice(["UPI", "IMPS", "NEFT"])
-                self._add_tx(acc, receiver, amt, channel, ts, dev_id, base_ip)
+            home_city, dev_id, base_ip, income = self._account_city[acc][0], self._account_devices[acc], self._rand_ip("103"), self._account_income[acc]
+            for _ in range(self.rng.randint(*evt_range)):
+                self._emit_benign_event(acc, dev_id, base_ip, home_city)
+            for _ in range(self.rng.randint(*tx_range)):
+                self._emit_benign_tx(acc, dev_id, base_ip, income, benign_pool, merchants)
 
     def _simulate_hard_negative_merchants(self, merchants: List[str], benign_pool: List[str]) -> None:
         for merch in merchants:
@@ -812,130 +669,140 @@ class AdversarialEcosystemSimulator:
         for acc in benign_pool[:2]:
             add_hit("ACCOUNT", acc, "BANK_CONSORTIUM", "LOW")
 
+    def _collect_bootstrap_signals(self) -> Dict[str, Any]:
+        dev_to_accs: Dict[str, set[str]] = defaultdict(set)
+        ip_to_accs: Dict[str, set[str]] = defaultdict(set)
+        acc_volume: Dict[str, float] = defaultdict(float)
+        acc_rat: Dict[str, int] = defaultdict(int)
+        acc_struct: Dict[str, int] = defaultdict(int)
+        acc_vpn: Dict[str, int] = defaultdict(int)
+        for ev in self.cyber_events:
+            dev_to_accs[ev["device_id"]].add(ev["account_id"])
+            if ev["is_vpn_or_tor"]:
+                acc_vpn[ev["account_id"]] += 1
+                ip_to_accs[ev["ip_address"]].add(ev["account_id"])
+            if ev["event_type"] == "RAT_SESSION_ACTIVE":
+                acc_rat[ev["account_id"]] += 1
+        for tx in self.transactions:
+            amt = float(tx["amount"])
+            acc_volume[tx["sender_id"]] += amt
+            acc_volume[tx["receiver_id"]] += amt
+            if 45000.0 <= amt <= 49800.0:
+                acc_struct[tx["sender_id"]] += 1
+        return {
+            "dev_to_accs": dev_to_accs, "ip_to_accs": ip_to_accs, "acc_volume": acc_volume,
+            "acc_rat": acc_rat, "acc_struct": acc_struct, "acc_vpn": acc_vpn,
+            "reg_accounts": {r["entity_value"] for r in self.suspect_registry if r["entity_type"] in {"ACCOUNT", "BENEFICIARY"}},
+            "reg_devices": {r["entity_value"] for r in self.suspect_registry if r["entity_type"] == "DEVICE"},
+        }
+
+    def _build_bootstrap_rings(self, sigs: Dict[str, Any]) -> Tuple[List[Dict[str, Any]], Dict[str, str]]:
+        rings_rows: List[Dict[str, Any]] = []
+        account_to_ring: Dict[str, str] = {}
+        for dev_id, accs in sorted(sigs["dev_to_accs"].items()):
+            if len(accs) < 4:
+                continue
+            rid = f"RING_DEV_{len(rings_rows):03d}"
+            members = sorted(accs)
+            shared_ips = sorted({ip for ip, i_accs in sigs["ip_to_accs"].items() if len(i_accs & accs) >= 2})
+            r_score = round(min(100.0, 40.0 + len(members) * 3.0 + (15.0 if dev_id in sigs["reg_devices"] else 0.0)), 2)
+            rings_rows.append({
+                "ring_id": rid, "detection_method": "SHARED_DEVICE_BOOTSTRAP",
+                "member_account_ids_json": json.dumps(members), "shared_devices_json": json.dumps([dev_id]),
+                "shared_ips_json": json.dumps(shared_ips), "total_volume": round(sum(sigs["acc_volume"][a] for a in members), 2),
+                "ring_risk_score": r_score, "detected_at": self.end_time,
+            })
+            for m in members:
+                account_to_ring[m] = rid
+        return rings_rows, account_to_ring
+
+    @staticmethod
+    def _bootstrap_account_score(aid: str, sigs: Dict[str, Any], in_ring: bool) -> Tuple[List[str], float, float, float]:
+        checks = (
+            (sigs["acc_rat"][aid] > 0, "RAT_SESSION_DETECTED", 45.0),
+            (sigs["acc_struct"][aid] >= 2, "STRUCTURING_NEAR_50K", 25.0),
+            (sigs["acc_vpn"][aid] > 0, "VPN_OR_TOR_LOGIN", 15.0),
+            (aid in sigs["reg_accounts"], "SUSPECT_REGISTRY_HIT", 35.0),
+        )
+        rules = [name for cond, name, _w in checks if cond]
+        r_score = sum(w for cond, _name, w in checks if cond)
+        g_score = 60.0 if in_ring else 10.0
+        final_score = round(min(100.0, r_score * 0.7 + g_score * 0.3), 2)
+        return rules, round(min(100.0, r_score), 2), g_score, final_score
+
+    def _build_bootstrap_assessments(self, sigs: Dict[str, Any], account_to_ring: Dict[str, str]) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]], List[Tuple[str, float]]]:
+        assessments, cases, updates = [], [], []
+        for a_idx, acc_row in enumerate(self.accounts):
+            aid = acc_row["account_id"]
+            rules, r_score, g_score, final_score = self._bootstrap_account_score(aid, sigs, aid in account_to_ring)
+            updates.append((aid, final_score))
+            assessments.append({
+                "assessment_id": f"RA_BOOT_{a_idx:06d}", "entity_type": "ACCOUNT", "entity_id": aid,
+                "final_risk_score": final_score, "rule_score": r_score, "graph_score": g_score,
+                "ml_probability": 0.0, "triggered_rules_json": json.dumps(rules), "shap_contributions_json": "[]",
+                "latency_ms": 0.0, "model_version": "phase2-bootstrap-rules", "created_at": self.end_time,
+            })
+            if final_score >= 55.0:
+                is_crit = final_score >= 70.0
+                cases.append({
+                    "case_id": f"CASE_{aid}", "account_id": aid, "ring_id": account_to_ring.get(aid),
+                    "priority": "CRITICAL" if is_crit else "HIGH", "status": "OPEN", "assigned_analyst": None,
+                    "analyst_notes": "Auto-opened during Phase 2 bootstrap rule screening.", "ai_brief_json": None,
+                    "sla_due_at": self.end_time + timedelta(hours=24 if is_crit else 72),
+                    "created_at": self.end_time, "updated_at": self.end_time,
+                })
+        return assessments, cases, updates
+
+    def _build_summary(self, assessments: List[Dict[str, Any]], rings_rows: List[Dict[str, Any]], cases: List[Dict[str, Any]], audit_entries: List[Dict[str, Any]]) -> SimulationSummary:
+        typology_counts: Dict[str, int] = defaultdict(int)
+        mule_count = 0
+        for acc in self.accounts:
+            typology_counts[acc["ground_truth_typology"]] += 1
+            mule_count += int(bool(acc["is_ground_truth_mule"]))
+        digest_src = json.dumps(
+            {
+                "seed": self.seed, "accounts": [a["account_id"] for a in self.accounts],
+                "events": len(self.cyber_events), "txns": len(self.transactions),
+                "tx_sum": round(sum(t["amount"] for t in self.transactions), 2), "registry": len(self.suspect_registry),
+            },
+            sort_keys=True,
+        )
+        return SimulationSummary(
+            seed=self.seed, total_accounts=len(self.accounts), total_devices=len(self.devices),
+            total_cyber_events=len(self.cyber_events), total_transactions=len(self.transactions),
+            total_suspect_entries=len(self.suspect_registry), total_risk_assessments=len(assessments),
+            total_mule_rings=len(rings_rows), total_cases=len(cases), total_audit_logs=len(audit_entries),
+            typology_counts=dict(sorted(typology_counts.items())),
+            mule_ratio=round(mule_count / max(1, len(self.accounts)), 4),
+            content_sha256=hashlib.sha256(digest_src.encode("utf-8")).hexdigest()[:16],
+        )
+
     def persist_to_db(self, engine: Optional[Engine] = None, reset: bool = True) -> SimulationSummary:
         """Persist ecosystem rows + genuine bootstrap assessments/rings/cases/audit logs to DB."""
         if not self.accounts:
             self.generate()
-
         target = init_database(engine or get_engine(), reset=reset)
-
+        sigs = self._collect_bootstrap_signals()
+        rings_rows, account_to_ring = self._build_bootstrap_rings(sigs)
+        assessments, cases, account_updates = self._build_bootstrap_assessments(sigs, account_to_ring)
+        audit_entries = [{
+            "log_id": f"LOG_SEED_{self.seed:04d}", "actor": "data_generator", "action": "SIMULATOR_SEED_COMPLETE",
+            "target_id": f"SEED_{self.seed}",
+            "details_json": json.dumps({
+                "accounts": len(self.accounts), "devices": len(self.devices), "cyber_events": len(self.cyber_events),
+                "transactions": len(self.transactions), "suspect_registry": len(self.suspect_registry),
+                "mule_rings": len(rings_rows), "cases": len(cases),
+            }),
+            "created_at": self.end_time,
+        }]
         with session_scope(target) as session:
             session.bulk_insert_mappings(Account, self.accounts)
             session.bulk_insert_mappings(Device, self.devices)
             session.bulk_insert_mappings(CyberEvent, self.cyber_events)
             session.bulk_insert_mappings(Transaction, self.transactions)
             session.bulk_insert_mappings(SuspectRegistry, self.suspect_registry)
-
-            # Bootstrap shared-device/shared-IP mule rings honestly from observed graph edges
-            dev_to_accs: Dict[str, set[str]] = defaultdict(set)
-            ip_to_accs: Dict[str, set[str]] = defaultdict(set)
-            acc_volume: Dict[str, float] = defaultdict(float)
-            acc_rat: Dict[str, int] = defaultdict(int)
-            acc_struct: Dict[str, int] = defaultdict(int)
-            acc_vpn: Dict[str, int] = defaultdict(int)
-            reg_accounts = {r["entity_value"] for r in self.suspect_registry if r["entity_type"] in {"ACCOUNT", "BENEFICIARY"}}
-            reg_devices = {r["entity_value"] for r in self.suspect_registry if r["entity_type"] == "DEVICE"}
-            reg_ips = {r["entity_value"] for r in self.suspect_registry if r["entity_type"] == "IP"}
-
-            for ev in self.cyber_events:
-                dev_to_accs[ev["device_id"]].add(ev["account_id"])
-                if ev["is_vpn_or_tor"]:
-                    acc_vpn[ev["account_id"]] += 1
-                    ip_to_accs[ev["ip_address"]].add(ev["account_id"])
-                if ev["event_type"] == "RAT_SESSION_ACTIVE":
-                    acc_rat[ev["account_id"]] += 1
-
-            for tx in self.transactions:
-                acc_volume[tx["sender_id"]] += float(tx["amount"])
-                acc_volume[tx["receiver_id"]] += float(tx["amount"])
-                if 45000.0 <= float(tx["amount"]) <= 49800.0:
-                    acc_struct[tx["sender_id"]] += 1
-
-            rings_rows: List[Dict[str, Any]] = []
-            account_to_ring: Dict[str, str] = {}
-            ring_idx = 0
-            for dev_id, accs in sorted(dev_to_accs.items()):
-                if len(accs) >= 4:
-                    rid = f"RING_DEV_{ring_idx:03d}"
-                    ring_idx += 1
-                    members = sorted(accs)
-                    shared_ips = sorted({ip for ip, i_accs in ip_to_accs.items() if len(i_accs & accs) >= 2})
-                    tot_vol = round(sum(acc_volume[a] for a in members), 2)
-                    r_score = round(min(100.0, 40.0 + len(members) * 3.0 + (15.0 if dev_id in reg_devices else 0.0)), 2)
-                    rings_rows.append(
-                        {
-                            "ring_id": rid,
-                            "detection_method": "SHARED_DEVICE_BOOTSTRAP",
-                            "member_account_ids_json": json.dumps(members),
-                            "shared_devices_json": json.dumps([dev_id]),
-                            "shared_ips_json": json.dumps(shared_ips),
-                            "total_volume": tot_vol,
-                            "ring_risk_score": r_score,
-                            "detected_at": self.end_time,
-                        }
-                    )
-                    for m in members:
-                        account_to_ring[m] = rid
-
             if rings_rows:
                 session.bulk_insert_mappings(MuleRing, rings_rows)
-
-            # Honest baseline rule-bootstrap risk assessments (Phase 3 replaces with full 4-layer ML + SHAP)
-            assessments: List[Dict[str, Any]] = []
-            cases: List[Dict[str, Any]] = []
-            account_updates: List[Tuple[str, float]] = []
-            for a_idx, acc_row in enumerate(self.accounts):
-                aid = acc_row["account_id"]
-                rules: List[str] = []
-                r_score = 0.0
-                if acc_rat[aid] > 0:
-                    rules.append("RAT_SESSION_DETECTED")
-                    r_score += 45.0
-                if acc_struct[aid] >= 2:
-                    rules.append("STRUCTURING_NEAR_50K")
-                    r_score += 25.0
-                if acc_vpn[aid] > 0:
-                    rules.append("VPN_OR_TOR_LOGIN")
-                    r_score += 15.0
-                if aid in reg_accounts:
-                    rules.append("SUSPECT_REGISTRY_HIT")
-                    r_score += 35.0
-                g_score = 60.0 if aid in account_to_ring else 10.0
-                final_score = round(min(100.0, r_score * 0.7 + g_score * 0.3), 2)
-                account_updates.append((aid, final_score))
-                assessments.append(
-                    {
-                        "assessment_id": f"RA_BOOT_{a_idx:06d}",
-                        "entity_type": "ACCOUNT",
-                        "entity_id": aid,
-                        "final_risk_score": final_score,
-                        "rule_score": round(min(100.0, r_score), 2),
-                        "graph_score": g_score,
-                        "ml_probability": 0.0,
-                        "triggered_rules_json": json.dumps(rules),
-                        "shap_contributions_json": "[]",
-                        "latency_ms": 0.0,
-                        "model_version": "phase2-bootstrap-rules",
-                        "created_at": self.end_time,
-                    }
-                )
-                if final_score >= 55.0:
-                    cases.append(
-                        {
-                            "case_id": f"CASE_{aid}",
-                            "account_id": aid,
-                            "ring_id": account_to_ring.get(aid),
-                            "priority": "CRITICAL" if final_score >= 70.0 else "HIGH",
-                            "status": "OPEN",
-                            "assigned_analyst": None,
-                            "analyst_notes": "Auto-opened during Phase 2 bootstrap rule screening.",
-                            "ai_brief_json": None,
-                            "sla_due_at": self.end_time + timedelta(hours=24 if final_score >= 70.0 else 72),
-                            "created_at": self.end_time,
-                            "updated_at": self.end_time,
-                        }
-                    )
-
             session.bulk_insert_mappings(RiskAssessment, assessments)
             if cases:
                 session.bulk_insert_mappings(Case, cases)
@@ -943,62 +810,8 @@ class AdversarialEcosystemSimulator:
                 obj = session.get(Account, aid)
                 if obj is not None:
                     obj.risk_score = final_score
-
-            audit_entries = [
-                {
-                    "log_id": f"LOG_SEED_{self.seed:04d}",
-                    "actor": "data_generator",
-                    "action": "SIMULATOR_SEED_COMPLETE",
-                    "target_id": f"SEED_{self.seed}",
-                    "details_json": json.dumps(
-                        {
-                            "accounts": len(self.accounts),
-                            "devices": len(self.devices),
-                            "cyber_events": len(self.cyber_events),
-                            "transactions": len(self.transactions),
-                            "suspect_registry": len(self.suspect_registry),
-                            "mule_rings": len(rings_rows),
-                            "cases": len(cases),
-                        }
-                    ),
-                    "created_at": self.end_time,
-                }
-            ]
             session.bulk_insert_mappings(AuditLog, audit_entries)
-
-        typology_counts: Dict[str, int] = defaultdict(int)
-        mule_count = 0
-        for acc in self.accounts:
-            typology_counts[acc["ground_truth_typology"]] += 1
-            if acc["is_ground_truth_mule"]:
-                mule_count += 1
-
-        digest_src = json.dumps(
-            {
-                "seed": self.seed,
-                "accounts": [a["account_id"] for a in self.accounts],
-                "events": len(self.cyber_events),
-                "txns": len(self.transactions),
-                "tx_sum": round(sum(t["amount"] for t in self.transactions), 2),
-                "registry": len(self.suspect_registry),
-            },
-            sort_keys=True,
-        )
-        return SimulationSummary(
-            seed=self.seed,
-            total_accounts=len(self.accounts),
-            total_devices=len(self.devices),
-            total_cyber_events=len(self.cyber_events),
-            total_transactions=len(self.transactions),
-            total_suspect_entries=len(self.suspect_registry),
-            total_risk_assessments=len(assessments),
-            total_mule_rings=len(rings_rows),
-            total_cases=len(cases),
-            total_audit_logs=len(audit_entries),
-            typology_counts=dict(sorted(typology_counts.items())),
-            mule_ratio=round(mule_count / max(1, len(self.accounts)), 4),
-            content_sha256=hashlib.sha256(digest_src.encode("utf-8")).hexdigest()[:16],
-        )
+        return self._build_summary(assessments, rings_rows, cases, audit_entries)
 
 
 def export_legacy_csvs(
