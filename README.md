@@ -2,7 +2,7 @@
 
 **CyberFin V2.1** is a real-time **cyber-financial AML and money mule detection platform** combining point-in-time cyber telemetry (RAT overlays, VPN/Tor, SIM swap, impossible travel), payment velocity analytics, heterogeneous entity-graph & inductive PyTorch GraphSAGE intelligence, decoupled chronological LightGBM with exact SHAP attribution, an evidence-grounded Gemini investigator copilot (`google-genai`), automated **FIU-IND FINnet 2.0 STR / FinCEN SAR PDF** reporting, and the **Obsidian Intelligence Terminal** — a 6-view institutional SOC command center.
 
-Aligned with multi-layer banking AML patterns (RBI MuleHunter.AI-style fusion, I4C suspect-registry enrichment, and PMLA 2002 STR workflows), CyberFin V2.1 ships with a modular FastAPI v1 + WebSocket backend, a dark carbon neutral Streamlit SOC interface (`#09090B` canvas, `Inter` + `JetBrains Mono`, monochrome SVG icons, zero emojis, zero raw snake_case leaks), and a unified SQLAlchemy 2.0 persistence layer (SQLite default, PostgreSQL ready).
+Aligned with multi-layer banking AML patterns (RBI MuleHunter.AI-style fusion, I4C suspect-registry enrichment, and PMLA 2002 STR workflows), CyberFin V2.1 ships with a modular FastAPI v1 + WebSocket backend, a dark carbon-neutral Streamlit SOC interface (`#09090B` canvas, `.streamlit/config.toml` tracked in git, `Inter` + `JetBrains Mono`, monochrome inline SVG icons, zero emojis, zero raw snake_case leaks), and a unified SQLAlchemy 2.0 persistence layer (SQLite default, PostgreSQL ready).
 
 ---
 
@@ -31,15 +31,17 @@ flowchart LR
 - **Layer 4 (`cyberfin/engine/copilot.py`):** Strict JSON Evidence Packet → official `google-genai` SDK (`gemini-2.5-flash` / `GEMINI_MODEL`) producing structured executive summaries, typology, vector, recommended actions, victim guidance, and GS1 STR narrative — with automatic deterministic grounded fallback when `GEMINI_API_KEY` is absent or unavailable.
 
 ### Obsidian Intelligence Terminal (`cyberfin/ui/` + `dashboard_enhanced.py`)
-- **Tactical Neutral Design System (`theme.py`, `components.py`, `formatters.py`):** True carbon neutral palette (`#09090B` canvas, `#111114` panels, `#18181B` elevated surfaces, `rgba(255,255,255,0.08)` hairline borders), surgical risk accents (`#E5484D`, `#F5A524`, `#30A46C`), `Inter` + `JetBrains Mono` (`tabular-nums`), inline Lucide-style monochrome SVGs, strict `html.escape()` XSS protection, and centralized human-readable formatters converting every feature/rule/typology/audit code into analyst copy.
+- **Theme & Design Primitives (`theme.py`, `components.py`, `formatters.py`, `.streamlit/config.toml`):** Neutral obsidian palette (`#09090B` canvas, `#111114` panels, `#18181B` elevated surfaces, `rgba(255,255,255,0.08)` hairline borders), surgical risk accents (`#E5484D`, `#F5A524`, `#30A46C`), `Inter` + `JetBrains Mono` (`tabular-nums`), Lucide-style monochrome inline SVG icons, strict `html.escape()` XSS protection, and centralized human-readable domain formatters eliminating raw snake_case identifiers from analyst-facing surfaces.
+- **Visualizations & Graph (`charts.py`, `graph_view.py`):** Transparent-canvas Plotly diagnostics with `PLOTLY_CONFIG` (modebars hidden), SHAP explainability waterfall, dual ROC/PR curves, confusion matrix, and an inline `#09090B` PyVis multi-entity graph with damped stabilization, wash-loop edge highlighting, and floating legend.
 - **6 Modular Views (`cyberfin/ui/views/`):**
-  1. **Live Operations (`live_ops.py`):** 6-metric segmented KPI ribbon, live scored telemetry ledger, portfolio risk distribution histogram, docked 5-scenario **Adversarial Injector** with post-injection capture card & 1-click jump to Entity 360, and priority watchlist.
+  1. **Live Operations (`live_ops.py`):** 6-metric segmented KPI ribbon, live scored detection stream, portfolio risk distribution histogram, docked 5-scenario **Adversarial Injector** with incident capture card & 1-click jump to **Entity 360**, and top-4 priority watchlist.
   2. **Case Queue (`case_queue.py`):** 4-stat SLA ribbon, multi-filter bar + unnested **Export STR CSV**, high-density triage queue table, and quick-inspector panel with top-3 SHAP drivers & disposition actions.
-  3. **Entity 360 (`entity_360.py`):** Dynamic risk-sorted account picker, compact horizontal action toolbar (`Freeze`/`Unfreeze`, `Confirm Mule`, `False Positive`, `Generate Brief`, `Download STR (PDF)`, `Export JSON`), 4-layer score fusion arc gauge, decoupled SHAP waterfall chart, filterable interleaved cyber-financial attack timeline, `#09090B` 1-hop ego network, and editorial AI brief dossier.
-  4. **Network Graph (`graph_explorer.py`):** Mule-ring and 1–2 hop ego-subgraph switcher, edge filters (`Transactions`, `Shared Devices`, `Shared IPs`, `Highlight Wash-Loop Cycles`), full-height inline PyVis canvas (`#09090B`, damped physics, floating legend), cluster dossier, detected wash loops, and Ring AI Brief generator.
-  5. **ML Governance (`ml_governance.py`):** Architecture & chronological split banner, live **Retrain with Feedback** action, 6-metric ribbon including **Hard-Negative FPR Delta**, 2×2 Plotly grid (Confusion Matrix, ROC & PR curves, Top-15 Global Feature Importances, Active Rule Hit Distribution), and typology coverage matrix.
+  3. **Entity 360 (`entity_360.py`):** Dynamic risk-sorted account picker, compact horizontal action toolbar (`Freeze`/`Unfreeze`, `Confirm Mule`, `False Positive`, `Generate Brief`, `Download STR (PDF)`, `Export JSON`), 4-layer score fusion arc gauge, decoupled SHAP waterfall, filterable interleaved cyber-financial attack timeline with elapsed deltas, `#09090B` 1-hop ego network, and editorial AI brief dossier.
+  4. **Network Graph (`graph_explorer.py`):** Louvain mule-ring and 1–2 hop ego-subgraph switcher, edge filters (`Transactions`, `Shared Devices`, `Shared IPs`, `Highlight Wash-Loop Cycles`), full-height inline PyVis canvas, cluster dossier, detected wash loops, and **Generate Ring AI Brief**.
+  5. **ML Governance (`ml_governance.py`):** Model architecture & chronological split banner, live **Retrain with Feedback** action, 6-metric ribbon including **Hard-Negative FPR Delta**, uniform 2×2 Plotly grid (Confusion Matrix, ROC & PR curves, Top-15 Global Feature Importances, Active Rule Hit Distribution), and typology coverage matrix.
   6. **Audit Ledger (`audit_log.py`):** Action/search filter bar, CSV export, append-only forensic ledger table, and structured entry inspector drawer (no raw `st.json` dumps).
 - **Single Data Facade (`data_client.py`):** Automatically connects to FastAPI (`BACKEND_URL`) when available or seamlessly operates in embedded engine mode using the exact same `cyberfin.db`, `cyberfin.engine`, `cyberfin.api.routes_graph`, `cyberfin.simulator.live_stream`, and `cyberfin.reporting.sar_pdf` services.
+- **Visual QA:** Previously verified in headless Chromium via Playwright across `1440×900` and `1280×800` viewports alongside isolated `streamlit.testing.v1.AppTest` regression tests.
 
 ---
 
@@ -47,10 +49,10 @@ flowchart LR
 
 | Quality Gate | Verified Result |
 |---|---|
-| **Repowise Average Health** (`--counts everything`, 90 files) | **9.66 / 10.0** (production average: **9.63 / 10.0**) |
-| **Repowise Hotspot Health** (`--counts everything`) | **9.00 / 10.0** (`structure_hotspot`: **0.00**, `maintainability_hotspot`: **10.00**, `performance_hotspot`: **10.00**) |
-| **Files Below 9.0 / 10.0** | **0** (worst performer: **9.00 / 10.0**) |
-| **Static Anti-Hardcoding Audit** (`scripts/audit_codebase.py`) | **0 issues** (source Python files, `requirements.txt`, `README.md`) |
+| **Repowise Average Health** (`--counts everything`, `75` files) | **9.50 / 10.0** (production average: **9.45 / 10.0**, `59` files) |
+| **Repowise Hotspot Health** (`--counts everything`) | **9.23 / 10.0** (`structure_hotspot`: **0.17**, `maintainability_hotspot`: **9.84**, `performance_hotspot`: **10.00**) |
+| **Files Below 9.0 / 10.0** | **4** (worst performer: `7.48`, `detection_engine.py`, shifted by relative git change-entropy percentile after deleting 14 legacy Python files) |
+| **Static Anti-Hardcoding Audit** (`scripts/audit_codebase.py`) | **0 issues** (`60` source Python files, `requirements.txt`, `README.md`) |
 | **Full Automated Test Suite** (`pytest tests/ -v --tb=short`) | **113 passed** (legacy, regression, DB, ML, E2E API, Streamlit `AppTest`) |
 
 ---
@@ -59,7 +61,7 @@ flowchart LR
 
 > **Disclosure:** All metrics below are **exact, verified outputs** generated by `python scripts/benchmark.py` (snapshot in [`docs/BENCHMARK_RESULTS.json`](docs/BENCHMARK_RESULTS.json)) and `models/metrics.json` (`cyberfin-v2.1-20261219052552`) on the **synthetic reproducible ecosystem (`--seed 42`, 48 days)**. They demonstrate engineering correctness and end-to-end pipeline behavior, **not** production bank data performance.
 
-### Dataset Scale (`data/cyberfin.db`)
+### Dataset Scale (Seeded `data/cyberfin.db`)
 | Metric | Verified Value |
 |---|---|
 | Monitored Accounts | **680** (`588` benign = `86.47%`, `92` mules = `13.53%`) |
@@ -154,7 +156,7 @@ Set optional `GEMINI_API_KEY` (and `GEMINI_MODEL=gemini-2.5-flash`) in `.env` co
 
 1. **Live Operations:** Review the 6-metric segmented KPI ribbon, then click **Run** on **RAT Account Takeover** inside the **Adversarial Injector** to route a live multi-step attack through ingestion and all 4 detection layers.
 2. **Entity 360:** Click **Inspect Caught Account ->** to inspect the KYC/I4C status strip, 4-layer fusion arc gauge, **decoupled top-6 SHAP waterfall**, and **interleaved cyber-financial attack timeline**.
-3. **Network Graph:** Switch between detected Louvain rings and 1–2 hop ego subgraphs, toggle **Highlight Wash-Loop Cycles**, inspect shared-device/IP infrastructure and detected loops, and generate a **Ring AI Brief**.
+3. **Network Graph:** Switch between detected Louvain rings and 1–2 hop ego subgraphs, toggle **Highlight Wash-Loop Cycles**, inspect shared-device/IP infrastructure and detected loops, and click **Generate Ring AI Brief**.
 4. **Action & Regulatory Filing:** Back in **Entity 360**, click **Freeze**, **Confirm Mule**, **Generate Brief**, and **Download STR (PDF)** (enabled for both active and frozen accounts; produces a 7-section PMLA 2002 / FINnet 2.0 PDF and appends `SAR_GENERATED`).
 5. **ML Governance & Audit Ledger:** Inspect real ROC/PR curves, confusion matrix, Hard-Negative FPR Delta, typology coverage, trigger **Retrain with Feedback**, and review the append-only audit timeline.
 
@@ -191,23 +193,47 @@ Legacy endpoints (`/`, `/stats`, `/flagged/{threshold}`, `/rings`, `/analyze/{ac
 
 ```text
 CyberFin/
+├── .streamlit/config.toml         # Tracked Obsidian dark theme configuration
+├── .github/workflows/ci.yml       # Audit + fresh-clone bootstrap + full pytest suite
 ├── backend.py                     # FastAPI v2.1 entrypoint (mounts cyberfin/api + legacy routes)
 ├── dashboard_enhanced.py          # Thin Obsidian Intelligence Terminal shell (6 views)
 ├── data_generator.py              # Reproducible adversarial simulator CLI + legacy CSV exporter
 ├── cyberfin/
-│   ├── db/                        # SQLAlchemy 2.0 ORM (9 normalized tables, SQLite/PostgreSQL)
-│   ├── simulator/                 # Ecosystem generator + live_stream.py 5-typology attack injector
+│   ├── db/                        # init_db.py, models.py, session.py (SQLAlchemy 2.0, 9 tables)
+│   ├── simulator/                 # constants.py, ecosystem.py, live_stream.py
 │   ├── engine/                    # features, rules, graph_engine, gnn_model, ml_pipeline, scorer, copilot
-│   ├── api/                       # 7 modular FastAPI routers, Pydantic v2 schemas, WS manager, PlatformState
-│   ├── reporting/                 # Pure-Python reportlab FIU-IND FINnet 2.0 STR PDF engine
-│   └── ui/                        # theme, components, formatters, data_client, charts, graph_view, 6 views/
+│   ├── api/                       # 7 FastAPI routers, schemas.py, state.py, ws_manager.py
+│   ├── reporting/                 # sar_pdf.py (pure-Python reportlab FIU-IND STR PDF)
+│   └── ui/                        # theme, components, formatters, data_client, charts, graph_view, views/
+│       └── views/                 # live_ops, case_queue, entity_360, graph_explorer, ml_governance, audit_log
+├── repositories/                  # accounts_repository.py (unified SQLAlchemy repo for legacy APIs/tests)
 ├── models/                        # cyberfin_gnn.pt, cyberfin_lgbm.joblib, metrics.json
 ├── scripts/                       # bootstrap.py, benchmark.py, audit_codebase.py
-├── tests/                         # Legacy + regression/ + DB + ML + E2E API + Streamlit AppTest
-├── docs/                          # BENCHMARK_RESULTS.json
+├── tests/                         # Legacy suites + regression/ + DB + ML + E2E API + Streamlit AppTest
+├── docs/BENCHMARK_RESULTS.json    # Latest verified isolated benchmark snapshot
+├── api_models.py                  # Pydantic schemas imported by backend.py legacy routes
+├── db.py                          # Optional Supabase client adapter used by accounts_repository.py
+├── detection_engine.py            # Legacy detector facade (used by backend.py & tests/)
+├── detection_engine_neo4j.py      # Optional Neo4j detector facade (used by backend.py & tests/)
+├── enhanced_detection.py          # Enhanced Louvain/anomaly detector (covered by tests/)
+├── gemini_explainer.py            # Legacy Gemini explainer wrapper (covered by tests/)
+├── gnn_risk_scorer.py             # V2 GraphSAGE adapter + quarantined-checkpoint guard (covered by tests/)
+├── graph_database.py              # Optional Neo4j adapter (used by detection_engine_neo4j.py & tests/)
+├── neo4j_service.py               # Optional Neo4j driver service (used by backend.py)
+├── cyber_events.csv               # Regenerable legacy CSV schema (required by tests/test_data_generator.py)
+├── transactions.csv               # Regenerable legacy CSV schema (required by tests/test_data_generator.py)
+├── a_transactions.csv             # Regenerable legacy CSV schema (exported by data_generator.py)
 ├── Dockerfile                     # Python 3.11-slim, non-root, CPU PyTorch, libgomp1, pure-Python healthcheck
 ├── docker-compose.yml             # Backend + Dashboard + optional postgres profile
-└── .github/workflows/ci.yml       # Audit + fresh-clone bootstrap + full pytest suite
+├── start_cyberfin.ps1             # Cross-platform launcher (Windows PowerShell)
+├── start_cyberfin.sh              # Cross-platform launcher (macOS / Linux)
+├── run_backend.bat                # Windows backend launcher
+├── run_dashboard_enhanced.bat     # Windows dashboard launcher
+├── pytest.ini                     # Pytest configuration
+├── requirements.txt               # Python dependencies
+├── .env.example                   # Environment variable template
+├── .dockerignore                  # Docker build exclusions
+└── LICENSE                        # Project license
 ```
 
 ---
@@ -216,8 +242,9 @@ CyberFin/
 
 ```bash
 python scripts/audit_codebase.py     # Hard gate: 0 hardcoded IDs, legacy SDKs, stubs, or secret prints
+python scripts/bootstrap.py          # Idempotent DB seed + ML artifact bootstrap
 python scripts/benchmark.py          # Isolated temp-DB latency, ML, ring, injector & PDF benchmark
-repowise health --recompute          # Code-health gate: 9.66 average / 9.00 hotspot (0 files < 9.0)
+repowise health --recompute          # Code-health gate: 9.50 average / 9.23 hotspot (75 files)
 pytest tests/ -v --tb=short          # Full suite: 113 passed
 ```
 
