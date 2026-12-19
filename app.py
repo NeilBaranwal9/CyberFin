@@ -538,7 +538,7 @@ elif view_mode == "Account Lookup":
     
     input_col, button_col = st.columns([4, 1])
     with input_col:
-        account_id = st.text_input("Enter Account ID (e.g., ACC_002747)")
+        account_id = st.text_input("Enter Account ID", placeholder="Enter an account ID from the flagged table")
     with button_col:
         st.markdown("<div style='height: 1.75rem;'></div>", unsafe_allow_html=True)
         analyze_clicked = st.button("Analyze", type="primary", use_container_width=True)
