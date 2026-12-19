@@ -36,14 +36,15 @@
 ---
 
 ## Phase 2: Storage Persistence & Adversarial Ecosystem Simulator
-- [ ] Build `cyberfin/db/` (SQLAlchemy 2.0 ORM, SQLite default `data/cyberfin.db`, PostgreSQL via `DATABASE_URL`)
-- [ ] Create normalized tables with indexes & foreign keys (`accounts`, `devices`, `cyber_events`, `transactions`, `suspect_registry`, `risk_assessments`, `mule_rings`, `cases`, `audit_logs`)
-- [ ] Build `cyberfin/simulator/` + upgrade `data_generator.py` (`--seed`, 600+ accounts, 30+ days, 85–88% benign incl. hard-negative merchants & business travelers, 5 explicit mule typologies = 12–15%, I4C-style `suspect_registry`)
-- [ ] Maintain backwards-compatible CSV export/import utility
-- [ ] Write & pass `tests/test_database_and_simulator.py`
-- [ ] Gate: `python data_generator.py --seed 42` + `pytest tests/ -v`
+- [x] Build `cyberfin/db/` (SQLAlchemy 2.0 ORM, SQLite default `data/cyberfin.db` with `PRAGMA foreign_keys=ON` & WAL, PostgreSQL via `DATABASE_URL`)
+- [x] Create normalized tables with indexes & foreign keys (`accounts`, `devices`, `cyber_events`, `transactions`, `suspect_registry`, `risk_assessments`, `mule_rings`, `cases`, `audit_logs`)
+- [x] Unify `repositories/accounts_repository.py` onto `data/cyberfin.db` (removed `cyberfin_state.db` split-brain, kept explicit `sqlite_path` isolation for tests)
+- [x] Build `cyberfin/simulator/` + upgrade `data_generator.py` (`--seed`, 680 accounts, 35 days, 86.47% benign incl. 28 `HARD_NEGATIVE_MERCHANT` & 20 `HARD_NEGATIVE_TRAVELER`, 5 explicit mule typologies = 13.53%, I4C/consortium/internal `suspect_registry`)
+- [x] Maintain backwards-compatible CSV export/import utility (`cyber_events.csv`, `transactions.csv`, `a_transactions.csv`)
+- [x] Write & pass `tests/test_database_and_simulator.py` (12 tests)
+- [x] Gate: `python data_generator.py --seed 42` + `FK_CHECK: []` + `pytest tests/ -v` (`89 passed, 3 warnings, exit 0`) + `python scripts/audit_codebase.py` (`0 issues, exit 0`)
 
-**Gate Status:** PENDING
+**Gate Status:** COMPLETE — Awaiting `PROCEED TO PHASE 3`.
 
 ---
 

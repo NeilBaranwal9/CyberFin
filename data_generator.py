@@ -1,36 +1,52 @@
-import pandas as pd
-import numpy as np
-from datetime import datetime, timedelta
-import random
+"""CLI entrypoint to generate CyberFin's adversarial cyber-financial ecosystem."""
+from __future__ import annotations
 
-np.random.seed(42)
-n = 20000
-start_time = datetime.now() - timedelta(hours=24)
+import argparse
+import json
+from pathlib import Path
 
-# Cyber events
-cyber = pd.DataFrame({
-    'timestamp': [start_time + timedelta(minutes=i*0.7) for i in range(n)],
-    'account_id': np.random.choice([f'ACC_{i:06d}' for i in range(5000)], n),
-    'event_type': np.random.choice(['login_success', 'login_fail', 'password_reset', 'new_device', 'foreign_ip', 'malware_signal'], n, p=[0.6, 0.1, 0.08, 0.08, 0.08, 0.06]),
-    'ip': ['192.168.' + str(random.randint(1,255)) + '.' + str(random.randint(1,255)) if random.random()>0.2 else '45.67.' + str(random.randint(1,255)) + '.' + str(random.randint(1,255)) for _ in range(n)],
-    'device': np.random.choice(['iPhone15', 'SamsungS24', 'WindowsPC', 'Unknown'], n),
-    'location': np.random.choice(['India', 'Romania', 'Nigeria', 'Singapore', 'UK'], n, p=[0.7, 0.08, 0.08, 0.07, 0.07])
-})
+from cyberfin.db.session import create_db_engine, get_database_url, get_engine
+from cyberfin.simulator import AdversarialEcosystemSimulator, export_legacy_csvs
 
-# Transactions (only for accounts that had cyber events)
-txns = []
-for acc in cyber['account_id'].unique()[:800]:
-    base_time = random.choice(cyber[cyber['account_id']==acc]['timestamp'].tolist())
-    for _ in range(random.randint(1,5)):
-        txns.append({
-            'timestamp': base_time + timedelta(minutes=random.randint(5,120)),
-            'account_id': acc,
-            'amount': round(random.uniform(8000, 49000), 2),  # just under common limits
-            'beneficiary': random.choice(['BEN_SG_001', 'BEN_NG_002', 'BEN_RO_003', 'BEN_IN_004']),
-            'type': 'UPI/NEFT'
-        })
 
-txns_df = pd.DataFrame(txns)
-cyber.to_csv('cyber_events.csv', index=False)
-txns_df.to_csv('transactions.csv', index=False)
-print("✅ Mock data generated! 20k events ready.")
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Generate CyberFin V2 adversarial AML dataset.")
+    parser.add_argument("--seed", type=int, default=42, help="Deterministic random seed (default: 42).")
+    parser.add_argument("--days", type=int, default=35, help="History window in days (minimum 32, default: 35).")
+    parser.add_argument("--db-path", type=str, default=None, help="Optional SQLite file path override.")
+    parser.add_argument("--skip-csv", action="store_true", help="Skip exporting backwards-compatible legacy CSVs.")
+    parser.add_argument("--no-reset", action="store_true", help="Do not truncate existing DB tables before insert.")
+    args = parser.parse_args()
+
+    sim = AdversarialEcosystemSimulator(seed=args.seed, days=args.days)
+    sim.generate()
+
+    engine = create_db_engine(get_database_url(args.db_path)) if args.db_path else get_engine()
+    summary = sim.persist_to_db(engine=engine, reset=not args.no_reset)
+
+    print("=== CyberFin V2 Adversarial Ecosystem Generated ===")
+    print(f"Database URL:        {engine.url}")
+    print(f"Seed:                {summary.seed}")
+    print(f"Content SHA256:      {summary.content_sha256}")
+    print(f"accounts:            {summary.total_accounts}")
+    print(f"devices:             {summary.total_devices}")
+    print(f"cyber_events:        {summary.total_cyber_events}")
+    print(f"transactions:        {summary.total_transactions}")
+    print(f"suspect_registry:    {summary.total_suspect_entries}")
+    print(f"risk_assessments:    {summary.total_risk_assessments}")
+    print(f"mule_rings:          {summary.total_mule_rings}")
+    print(f"cases:               {summary.total_cases}")
+    print(f"audit_logs:          {summary.total_audit_logs}")
+    print(f"Mule ratio:          {summary.mule_ratio * 100:.2f}%")
+    print("Typology counts:", json.dumps(summary.typology_counts, indent=2))
+
+    if not args.skip_csv:
+        repo_root = Path(__file__).resolve().parent
+        c_path, t_path, a_path = export_legacy_csvs(sim, output_dir=repo_root)
+        print(f"Exported legacy CSVs: {c_path.name}, {t_path.name}, {a_path.name}")
+
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

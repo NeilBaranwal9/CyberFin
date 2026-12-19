@@ -29,3 +29,19 @@
 - Removed `--disable-warnings` from `pytest.ini` so warnings are visible.
 - **Test contract note (`tests/test_backend.py`):** Updated `test_account_analysis_valid` and `test_account_risk_score_bounds` to select a valid account dynamically from `/stream/test` and `/flagged/0` instead of hardcoding `ACC_002747`. Equivalent behavioral coverage (status 200, required fields, score bounds `[0, 100]`) is preserved.
 - Added `tests/regression/test_phase1_regressions.py` and `scripts/audit_codebase.py`.
+
+## Phase 2 — Unified SQLAlchemy 2.0 Persistence & Adversarial Ecosystem Simulator (2026-12-19)
+
+### Relational Database Layer (`cyberfin/db/`)
+- Created `cyberfin/db/models.py`, `cyberfin/db/session.py`, `cyberfin/db/init_db.py`, and `cyberfin/db/__init__.py` using SQLAlchemy 2.0 ORM.
+- Default storage: `sqlite:///data/cyberfin.db` (enabling `PRAGMA foreign_keys=ON`, WAL mode, `busy_timeout=10000`), switching seamlessly to PostgreSQL via `DATABASE_URL`.
+- Defined all 9 normalized tables with indexes, checks, and foreign keys: `accounts`, `devices`, `cyber_events`, `transactions`, `suspect_registry`, `risk_assessments`, `mule_rings`, `cases`, `audit_logs`.
+- Refactored `repositories/accounts_repository.py` directly onto the unified SQLAlchemy DB (`accounts`, `transactions`, `audit_logs`), eliminating the separate `data/cyberfin_state.db` file while preserving explicit `sqlite_path` isolation for tests.
+
+### Adversarial Cyber-Financial Simulator (`cyberfin/simulator/` + `data_generator.py`)
+- Built deterministic, time-ordered simulator (`--seed 42`, 35 days, 680 accounts, 673 devices, 15,708 cyber events, 8,443 transactions, 26 suspect registry hits, 4 bootstrap shared-device rings, 4 bootstrap cases, 680 bootstrap rule risk assessments, 1 audit log).
+- Benign cohorts (`588` accounts, `86.47%`): `BENIGN` (`540`: salaried, student, small business, retiree with realistic overlap noise), `HARD_NEGATIVE_MERCHANT` (`28`), `HARD_NEGATIVE_TRAVELER` (`20`).
+- Money mule cohorts (`92` accounts, `13.53%`): `DORMANT_PASSTHROUGH` (`18`), `SMURFING_FUNNEL` (`18`: 15 feeders + 3 aggregators), `RAT_ACCOUNT_TAKEOVER` (`15`), `CIRCULAR_LAYERING` (`15`: 4-, 5-, and 6-hop wash loops), `SHARED_INFRA_MULE_FARM` (`26`: 14- and 12-account farms with I4C/Consortium/Internal Fraud hits).
+- Preserved active incident bursts in the final hour so real-time 60m/120m detectors observe live alerts without weakening legacy tests.
+- Exported backwards-compatible legacy CSV views (`cyber_events.csv`, `transactions.csv`, `a_transactions.csv`) plus `import_legacy_csvs()` utility. Full unclipped amounts (₹180–₹4.2L+), canonical event names, real account-to-account edges, and the full 35-day history live in `data/cyberfin.db`; legacy CSV exports clamp amounts to `[1000, 99999]` and span 29.5 days to honor `tests/test_data_generator.py` unchanged.
+- Added `tests/test_database_and_simulator.py` (12 tests covering reproducibility, all 9 tables, FK enforcement, zero NaNs, all 5 mule signatures, both hard negatives, unified repo audit logging, and CSV import).
