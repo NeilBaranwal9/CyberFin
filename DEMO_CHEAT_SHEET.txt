@@ -1,145 +1,56 @@
-╔══════════════════════════════════════════════════════════════════════╗
-║           🛡️  CYBERFIN FUSION - DEMO CHEAT SHEET                    ║
-╚══════════════════════════════════════════════════════════════════════╝
+======================================================================
+  CYBERFIN V2 — 2-MINUTE LIVE DEMO CHEAT SHEET
+======================================================================
 
-🚀 QUICK START
-═══════════════════════════════════════════════════════════════════════
-streamlit run dashboard_enhanced.py
+QUICK START
+-----------
+Local (Windows):   run_dashboard_enhanced.bat  (or .\start_cyberfin.ps1)
+Local (Mac/Linux): bash start_cyberfin.sh
+Docker Compose:    docker compose up --build
+URLs:
+  SOC Command Center: http://localhost:8501
+  FastAPI Docs:       http://localhost:8000/docs
+  WebSocket Feed:     ws://localhost:8000/ws/live-feed
 
-Or double-click: run_dashboard_enhanced.bat
+VERIFIED BENCHMARK NUMBERS (Synthetic seed=42, 48-day ecosystem)
+----------------------------------------------------------------
+- 680 accounts (588 benign incl. 48 hard negatives; 92 mules across 5 typologies)
+- 23,235 cyber events | 10,091 transactions | 26 suspect registry entries
+- 5 Louvain/shared-infra rings | 3 circular wash-loop cycles (419.34 ms)
+- Test ROC-AUC: 0.9993 | PR-AUC: 0.9925 | F1: 0.849 | Unseen PR-AUC: 0.9883
+- Hard-Negative FPR: Rule-Only 1.84% -> Hybrid ML 1.32%
+- 4-Layer Scoring Latency: p50 17.84 ms | p95 25.50 ms
+- FIU-IND STR PDF Export: 55.98 ms (9,035 bytes, valid %PDF header)
+- Automated Test Suite: 112 passed | Static Audit: 0 issues
 
-═══════════════════════════════════════════════════════════════════════
-📊 IMPRESSIVE NUMBERS TO MENTION
-═══════════════════════════════════════════════════════════════════════
-• 20,000 events processed
-• 286 mule rings detected
-• 2,136 high-risk accounts
-• 514 accounts in largest ring
-• 85% test coverage
-• 66 comprehensive tests
+2-MINUTE WALKTHROUGH
+--------------------
+1. Live Operations Command Center (View 1)
+   - Show the 6-KPI ribbon (no hardcoded metrics).
+   - Click "Inject RAT Account Takeover".
+   - Point out the live caught banner (accounts, max risk score, case ID, latency).
+   - Click "Investigate Caught Account ->".
 
-═══════════════════════════════════════════════════════════════════════
-🎯 3-MINUTE DEMO FLOW
-═══════════════════════════════════════════════════════════════════════
+2. Entity 360 Workbench (View 3)
+   - Review KYC, I4C registry status, and 4-layer score fusion bars.
+   - Explain the decoupled top-6 SHAP waterfall (crimson = adds risk, emerald = mitigates).
+   - Walk through the interleaved Cyber-Financial timeline (RAT -> VPN -> New Beneficiary -> IMPS drain).
+   - Click "Freeze Account", "Confirm Mule", and "Generate AI Brief".
+   - Click "Download FIU-IND STR (PDF)" (works on frozen and active accounts).
 
-MINUTE 1: Dashboard View (30s)
-─────────────────────────────────────────────────────────────────────
-1. Show metrics: 286 rings, 2,136 high-risk
-2. Drag timeline slider (show real-time filtering)
-3. Click "Generate SAR Report" → Download
+3. Mule Ring & Wash-Loop Graph Explorer (View 4)
+   - Select any detected ring dynamically from the dropdown.
+   - Toggle "Highlight Detected Wash-Loop Cycles" to illuminate crimson cycle edges.
+   - Click "Generate Ring AI Brief".
 
-MINUTE 2: Ring Analysis (60s)
-─────────────────────────────────────────────────────────────────────
-1. Switch to "Ring Analysis" view
-2. Select "Ring 13 - 23 accounts"
-3. Click "🤖 Generate AI Explanation"
-4. Read AI analysis (let it generate live)
-5. Click "🎭 Show Likely Victim Scenario"
-6. Show fake job ad
+4. ML Governance & Immutable Audit Log (Views 5 & 6)
+   - Show real ROC/PR curves, confusion matrix, Hard-Negative FPR, and typology coverage.
+   - Open Immutable Compliance Audit Log to show ATTACK_INJECTED, ACCOUNT_FROZEN,
+     CASE_UPDATED, AI_BRIEF_GENERATED, and SAR_GENERATED records.
 
-MINUTE 3: Account Lookup (60s)
-─────────────────────────────────────────────────────────────────────
-1. Switch to "Account Lookup"
-2. Enter: ACC_002747
-3. Click "Analyze"
-4. Show risk: 90/100 CRITICAL
-5. Scroll to AI explanation
-6. Click "🛑 Freeze Account"
-7. Click "📋 Generate SAR" → Download
-
-═══════════════════════════════════════════════════════════════════════
-🎤 KEY TALKING POINTS
-═══════════════════════════════════════════════════════════════════════
-✓ "Solves all 4 problems from the infographic"
-✓ "19 lakh mule accounts in India alone"
-✓ "AI explains patterns in plain language"
-✓ "Shows how victims get recruited"
-✓ "Export compliance reports instantly"
-✓ "Production-ready architecture"
-✓ "What regulators have been demanding"
-
-═══════════════════════════════════════════════════════════════════════
-🎯 DEMO ACCOUNTS TO TRY
-═══════════════════════════════════════════════════════════════════════
-High Risk:
-• ACC_002747 (Risk: 90/100)
-• ACC_004611 (Risk: 90/100)
-• ACC_000815 (Risk: 88/100)
-
-Best Rings:
-• Ring 13 (23 accounts)
-• Ring 0 (479 accounts - largest)
-
-═══════════════════════════════════════════════════════════════════════
-⚡ QUICK ACTIONS DEMO
-═══════════════════════════════════════════════════════════════════════
-In Account Lookup:
-1. 🛑 Freeze Account → Shows success message
-2. 📋 Generate SAR → Downloads CSV
-3. 📞 Contact Customer → Shows alert sent
-
-═══════════════════════════════════════════════════════════════════════
-🤖 AI FEATURES TO HIGHLIGHT
-═══════════════════════════════════════════════════════════════════════
-• Natural language explanations
-• Victim recruitment analysis
-• Risk-based recommendations
-• Works without API key (smart fallback)
-
-═══════════════════════════════════════════════════════════════════════
-📥 EXPORT FEATURES
-═══════════════════════════════════════════════════════════════════════
-1. Full SAR Report (Dashboard)
-2. Individual Account SAR (Account Lookup)
-3. Ring Data Export (Ring Analysis)
-
-All exports: Professional CSV format, ready for compliance
-
-═══════════════════════════════════════════════════════════════════════
-🎭 VICTIM POP-UP EXAMPLES
-═══════════════════════════════════════════════════════════════════════
-Shows fake ads like:
-"💰 Earn ₹15,000/week from home! No experience needed..."
-"🏠 Work From Home - Payment Processing Agent..."
-
-Explains:
-• How victims get tricked
-• Why they don't realize it's illegal
-• 71% of Gen Z unaware of consequences
-
-═══════════════════════════════════════════════════════════════════════
-🔧 IF SOMETHING BREAKS
-═══════════════════════════════════════════════════════════════════════
-Restart dashboard: Ctrl+C then run again
-Test everything: pytest tests/ -v -m "not slow"
-Check backend: python backend.py (separate terminal)
-
-═══════════════════════════════════════════════════════════════════════
-📊 BACKUP DEMOS
-═══════════════════════════════════════════════════════════════════════
-If dashboard fails:
-• Show backend API: http://localhost:8000/docs
-• Run Jupyter notebook: jupyter notebook detection_demo.ipynb
-• Show test results: pytest tests/ -v -m "not slow"
-
-═══════════════════════════════════════════════════════════════════════
-🏆 CLOSING STATEMENT
-═══════════════════════════════════════════════════════════════════════
-"We built what regulators have been demanding since 2023:
- A unified platform that breaks down silos, reveals hidden networks,
- and stops money before it disappears. Production-ready in 24 hours."
-
-═══════════════════════════════════════════════════════════════════════
-✅ PRE-DEMO CHECKLIST
-═══════════════════════════════════════════════════════════════════════
-□ Dashboard running (streamlit run dashboard_enhanced.py)
-□ Browser open to localhost:8501
-□ Test ACC_002747 works
-□ Timeline slider responsive
-□ AI explanations generating
-□ Export buttons working
-□ Victim pop-ups showing
-
-═══════════════════════════════════════════════════════════════════════
-
-YOU'RE READY! GO WIN THIS! 🚀
+BACKUP & VERIFICATION COMMANDS
+------------------------------
+python scripts/bootstrap.py
+python scripts/audit_codebase.py
+python scripts/benchmark.py
+pytest tests/ -v --tb=short

@@ -81,26 +81,32 @@
 - [x] Write & pass `tests/test_api_e2e.py` (12 tests, isolated temp DB + temp `models/` copy — live `data/cyberfin.db` & `models/` confirmed unpolluted)
 - [x] Gate: `pytest tests/ -v` (`108 passed, 34 warnings, exit 0`) + `python scripts/audit_codebase.py` (`0 issues, exit 0`)
 
-**Gate Status:** COMPLETE — Awaiting `PROCEED TO PHASE 5`.
+**Gate Status:** COMPLETE — Passed (`6accb3f`, pushed to `origin/feat/cyberfin-v2-evolution`).
 
 ---
 
-## Phase 5: SOC Command Center Dashboard Evolution (`dashboard_enhanced.py`)
-- [ ] Dark-mode SOC design system (slate theme, monospace IDs/IPs/INR, crisp status pills, no fake landing metrics)
-- [ ] 6 complete views: Live Ops Command Center (+ 5-button Attack Injector), Alert & Case Triage Queue, Entity 360 Workbench (+ Plotly SHAP waterfall + interleaved timeline + freeze/unfreeze/STR PDF/AI brief), Interactive Mule Ring & Cycle Graph Explorer (`pyvis`), ML Governance & Hard-Negative Diagnostics (+ Retrain button), Immutable Compliance Audit Log
-- [ ] Write & pass `tests/test_dashboard_ui.py` (`streamlit.testing.v1.AppTest`)
-- [ ] Gate: `pytest tests/ -v` + `python scripts/audit_codebase.py`
+## Phase 5: SOC Command Center Dashboard Evolution (`cyberfin/ui/` + `dashboard_enhanced.py`)
+- [x] Refactor `dashboard_enhanced.py` into a thin entrypoint (116 lines) backed by modular `cyberfin/ui/` (`theme.py`, `data_client.py`, `charts.py`, `graph_view.py`, `views/{live_ops,case_queue,entity_360,graph_explorer,ml_governance,audit_log}.py`)
+- [x] Dark-mode SOC design system (`#0B0F19` canvas, `#111827` cards, `#1F2937` borders, emerald/amber/rose/cyan pills, monospace IDs/IPs/INR/UTC+IST, strict `html.escape()` on all dynamic HTML)
+- [x] Unified `CyberFinUIClient` (auto-connects to FastAPI `BACKEND_URL` when reachable, or embeds the exact same `cyberfin.db`/`engine`/`live_stream`/`sar_pdf` services with zero duplicated detection logic)
+- [x] 6 complete views: Live Ops Command Center (+ 5-button Live Attack Injector & jump-to-account), Alert & Case Triage Queue (+ bulk CSV export), Entity 360 Workbench (+ dynamic risk-sorted picker, 4-layer gauges, Freeze/Unfreeze, Confirm Mule, False Positive, AI Brief, unnested STR PDF & JSON downloads enabled on active/frozen accounts, SHAP waterfall, interleaved timeline, 1-hop ego preview), Mule Ring & Wash-Loop Graph Explorer (PyVis inline HTML, entity shapes, frozen/confirmed rings, cycle highlighting, Ring AI Brief), ML Governance & Hard-Negative Diagnostics (`models/metrics.json` ROC/PR/Confusion Matrix/Feature Importance/Rule Hits/Typology Coverage + Retrain button), Immutable Compliance Audit Log (`ATTACK_INJECTED` logged inside `live_stream.py`)
+- [x] Supporting backend enrichments: `ATTACK_INJECTED` audit log in `live_stream.py`, `shap_base_value` + `latest_case` + optional `state` arg in `routes_accounts.py`, node `status`/`risk_score`/`confirmed_mule` enrichment in `routes_graph.py`
+- [x] Write & pass `tests/test_dashboard_ui.py` (4 tests using `streamlit.testing.v1.AppTest` against isolated temp DB + temp `models/` copy)
+- [x] Gate: `pytest tests/ -v` (`112 passed, 58 warnings, exit 0`) + `python scripts/audit_codebase.py` (`0 issues` across 64 files, `exit 0`) + live `data/cyberfin.db` confirmed unpolluted
 
-**Gate Status:** PENDING
+**Gate Status:** COMPLETE — Passed (`5fad13a`, pushed to `origin/feat/cyberfin-v2-evolution`).
 
 ---
 
 ## Phase 6: Dockerization, CI/CD, Full Regression & Executive README Overhaul
-- [ ] Upgrade `Dockerfile`, `docker-compose.yml`, `.env.example`, `.github/workflows/ci.yml`
-- [ ] Update `run_dashboard_enhanced.bat`, add `start_cyberfin.ps1` and `start_cyberfin.sh`
-- [ ] Create & run `scripts/benchmark.py` (real p50/p95 latency, PR-AUC/ROC-AUC, ring counts, PDF gen time)
-- [ ] Rewrite `README.md` with verified Mermaid architecture, real benchmarks, Quick Start, and Demo Walkthrough
-- [ ] Update/clean outdated companion docs (`TESTING_GUIDE.md`, `AI_FEATURES_GUIDE.md`, `GNN_INTEGRATION_COMPLETE.md`, `DEMO_CHEAT_SHEET.txt`)
-- [ ] Gate: Final `pytest tests/ -v --tb=short`, `python scripts/audit_codebase.py`, `python scripts/benchmark.py`
+- [x] Create idempotent `scripts/bootstrap.py` (auto-seeds `data/cyberfin.db` and trains LightGBM/GraphSAGE if missing on fresh clone/container)
+- [x] Upgrade `Dockerfile` (`python:3.11-slim`, non-root `cyberfin` user, `libgomp1` for LightGBM, CPU-only PyTorch, pure-Python `HEALTHCHECK` replacing `curl`), `docker-compose.yml` (`backend` + `dashboard` sharing named volumes, `env_file` `required: false`, optional `profiles: ["postgres"]` `postgres:16-alpine`), and `.dockerignore`
+- [x] Validate `docker compose config --quiet` (default + `postgres` profile, both exit `0`) and `scripts/bootstrap.py` (exit `0`)
+- [x] Update `run_dashboard_enhanced.bat`, `run_backend.bat`, and add `start_cyberfin.ps1` and `start_cyberfin.sh`
+- [x] Add `.github/workflows/ci.yml` (`audit_codebase.py` + `scripts/bootstrap.py` + `pytest tests/ -v --tb=short` on Python 3.11)
+- [x] Create & run isolated `scripts/benchmark.py` (`BENCHMARK_EXIT=0`, snapshot in `docs/BENCHMARK_RESULTS.json`)
+- [x] Extend `scripts/audit_codebase.py` to scan companion docs (`README.md`, `DEMO_CHEAT_SHEET.txt`, `TESTING_GUIDE.md`, `AI_FEATURES_GUIDE.md`, `GNN_INTEGRATION_COMPLETE.md`, `PROJECT_INDEX.md`)
+- [x] Rewrite `README.md` (Mermaid architecture, verified benchmarks table, typology matrix, Quick Start, 2-min demo walkthrough, API reference) and update all 5 companion docs
+- [x] Gate: Final `pytest tests/ -v --tb=short` (`112 passed, 58 warnings, exit 0`), `python scripts/audit_codebase.py` (`0 issues` across 66 Python files + `requirements.txt` + 6 docs, `exit 0`), `python scripts/benchmark.py` (`exit 0`), live `data/cyberfin.db` unpolluted
 
-**Gate Status:** PENDING
+**Gate Status:** COMPLETE — Ready for final commit, push & PR merge to `main`.

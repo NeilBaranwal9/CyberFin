@@ -146,13 +146,35 @@ def main() -> int:
             if LEGACY_GENAI_RE.search(line):
                 all_findings.append(("requirements.txt", lineno, f"Legacy google-generativeai dependency: {line.strip()}"))
 
+    doc_targets = (
+        "README.md",
+        "DEMO_CHEAT_SHEET.txt",
+        "TESTING_GUIDE.md",
+        "AI_FEATURES_GUIDE.md",
+        "GNN_INTEGRATION_COMPLETE.md",
+        "PROJECT_INDEX.md",
+    )
+    stale_pth_re = re.compile(r"best_gnn_a_transactions\.pth")
+    for doc_name in doc_targets:
+        doc_path = ROOT / doc_name
+        if not doc_path.exists():
+            continue
+        for lineno, line in enumerate(doc_path.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+            stripped = line.strip()
+            if HARDCODED_ID_RE.search(line):
+                all_findings.append((doc_name, lineno, f"Hardcoded legacy demo account ID in doc: {stripped[:90]}"))
+            if LEGACY_GENAI_RE.search(line):
+                all_findings.append((doc_name, lineno, f"Legacy google-generativeai reference in doc: {stripped[:90]}"))
+            if stale_pth_re.search(line):
+                all_findings.append((doc_name, lineno, f"Stale quarantined .pth reference in doc: {stripped[:90]}"))
+
     if all_findings:
         print(f"AUDIT FAILED: {len(all_findings)} issue(s) across {scanned} Python files:")
         for rel_path, lineno, msg in all_findings:
             print(f"  {rel_path}:{lineno}: {msg}")
         return 1
 
-    print(f"AUDIT PASSED: 0 issues across {scanned} source Python files and requirements.txt.")
+    print(f"AUDIT PASSED: 0 issues across {scanned} source Python files, requirements.txt, and {len(doc_targets)} companion docs.")
     return 0
 
 

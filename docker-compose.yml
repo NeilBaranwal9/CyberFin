@@ -1,90 +1,103 @@
-# CyberFin Fusion - Docker Compose Configuration
+# CyberFin V2 — Docker Compose Stack
+# Default (SQLite, zero external DB setup):
+#   docker compose up --build
+# Enterprise PostgreSQL profile:
+#   docker compose --profile postgres up --build
 
 services:
-  neo4j:
-    image: neo4j:5
-    container_name: cyberfin-neo4j
-    ports:
-      - "7474:7474"
-      - "7687:7687"
-    environment:
-      - NEO4J_AUTH=${NEO4J_USER:-neo4j}/${NEO4J_PASSWORD:-cyberfin2024}
-    volumes:
-      - neo4j_data:/data
-      - neo4j_logs:/logs
-    restart: unless-stopped
-    healthcheck:
-      test: ["CMD-SHELL", "cypher-shell -u ${NEO4J_USER:-neo4j} -p ${NEO4J_PASSWORD:-cyberfin2024} 'RETURN 1' || exit 1"]
-      interval: 20s
-      timeout: 10s
-      retries: 10
-      start_period: 30s
-    networks:
-      - cyberfin-network
-
-  # Streamlit Dashboard
-  dashboard:
-    build:
-      context: .
-      dockerfile: Dockerfile
-    container_name: cyberfin-dashboard
-    ports:
-      - "8501:8501"
-    environment:
-      - GEMINI_API_KEY=${GEMINI_API_KEY}
-      - BACKEND_URL=http://backend:8000
-      - NEO4J_URI=bolt://neo4j:7687
-      - NEO4J_USER=${NEO4J_USER:-neo4j}
-      - NEO4J_PASSWORD=${NEO4J_PASSWORD:-cyberfin2024}
-      - NEO4J_DATABASE=${NEO4J_DATABASE:-neo4j}
-    env_file:
-      - .env
-    volumes:
-      - ./cyber_events.csv:/app/cyber_events.csv
-      - ./transactions.csv:/app/transactions.csv
-    restart: unless-stopped
-    depends_on:
-      backend:
-        condition: service_healthy
-    healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8501/_stcore/health', timeout=5)"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
-      start_period: 40s
-    networks:
-      - cyberfin-network
-
-  # FastAPI Backend (optional)
   backend:
     build:
       context: .
       dockerfile: Dockerfile
     container_name: cyberfin-backend
-    command: ["python", "backend.py"]
+    command:
+      - sh
+      - -c
+      - python scripts/bootstrap.py && exec python -m uvicorn backend:app --host 0.0.0.0 --port 8000
     ports:
       - "8000:8000"
-    environment:
-      - GEMINI_API_KEY=${GEMINI_API_KEY}
-      - NEO4J_URI=bolt://neo4j:7687
-      - NEO4J_USER=${NEO4J_USER:-neo4j}
-      - NEO4J_PASSWORD=${NEO4J_PASSWORD:-cyberfin2024}
-      - NEO4J_DATABASE=${NEO4J_DATABASE:-neo4j}
     env_file:
-      - .env
+      - path: .env
+        required: false
+    environment:
+      - DATABASE_URL=${DATABASE_URL:-sqlite:////app/data/cyberfin.db}
+      - USE_NEO4J=${USE_NEO4J:-false}
+      - CORS_ORIGINS=${CORS_ORIGINS:-http://localhost:8501,http://127.0.0.1:8501}
     volumes:
-      - ./cyber_events.csv:/app/cyber_events.csv
-      - ./transactions.csv:/app/transactions.csv
+      - cyberfin_data:/app/data
+      - cyberfin_models:/app/models
     restart: unless-stopped
-    depends_on:
-      neo4j:
-        condition: service_healthy
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/', timeout=5)"]
+      test:
+        - CMD
+        - python
+        - -c
+        - import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/metrics', timeout=5)
+      interval: 20s
+      timeout: 10s
+      retries: 5
+      start_period: 90s
+    networks:
+      - cyberfin-network
+
+  dashboard:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: cyberfin-dashboard
+    command:
+      - streamlit
+      - run
+      - dashboard_enhanced.py
+      - --server.address=0.0.0.0
+      - --server.port=8501
+    ports:
+      - "8501:8501"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      - BACKEND_URL=http://backend:8000
+      - DATABASE_URL=${DATABASE_URL:-sqlite:////app/data/cyberfin.db}
+      - USE_NEO4J=${USE_NEO4J:-false}
+    volumes:
+      - cyberfin_data:/app/data
+      - cyberfin_models:/app/models
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - import urllib.request; urllib.request.urlopen('http://127.0.0.1:8501/_stcore/health', timeout=5)
       interval: 30s
       timeout: 10s
       retries: 3
-      start_period: 10s
+      start_period: 30s
+    networks:
+      - cyberfin-network
+
+  postgres:
+    image: postgres:16-alpine
+    container_name: cyberfin-postgres
+    profiles: ["postgres"]
+    environment:
+      - POSTGRES_DB=${POSTGRES_DB:-cyberfin}
+      - POSTGRES_USER=${POSTGRES_USER:-cyberfin}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-cyberfin_dev_change_me}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-cyberfin} -d ${POSTGRES_DB:-cyberfin}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
     networks:
       - cyberfin-network
 
@@ -93,16 +106,6 @@ networks:
     driver: bridge
 
 volumes:
-  neo4j_data:
-  neo4j_logs:
-
-# Usage:
-# 1. Build and start: docker-compose up -d
-# 2. View logs: docker-compose logs -f
-# 3. Stop: docker-compose down
-# 4. Rebuild: docker-compose up -d --build
-#
-# Access:
-# - Dashboard: http://localhost:8501
-# - Backend API: http://localhost:8000
-# - API Docs: http://localhost:8000/docs
+  cyberfin_data:
+  cyberfin_models:
+  postgres_data:

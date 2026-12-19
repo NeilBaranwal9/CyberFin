@@ -1,0 +1,127 @@
+{
+  "generated_at_utc": "2026-12-19T06:05:45.863100+00:00",
+  "dataset_scale": {
+    "accounts": 680,
+    "benign_accounts": 588,
+    "mule_accounts": 92,
+    "hard_negative_merchants": 28,
+    "hard_negative_travelers": 20,
+    "devices": 673,
+    "cyber_events": 23235,
+    "transactions": 10091,
+    "suspect_registry_entries": 26
+  },
+  "graph_analytics": {
+    "rings_detected": 5,
+    "cycles_detected": 3,
+    "ring_and_cycle_runtime_ms": 419.34
+  },
+  "single_tx_scoring_latency_ms": {
+    "samples": 60,
+    "p50": 17.84,
+    "p95": 25.5,
+    "p99": 639.89
+  },
+  "single_tx_e2e_ingest_latency_ms": {
+    "samples": 60,
+    "p50": 1393.57,
+    "p95": 1534.73,
+    "p99": 2446.21
+  },
+  "attack_injections": {
+    "dormant_passthrough": {
+      "events_processed": 5,
+      "max_risk_score": 76.44,
+      "cases_created": 1,
+      "latency_ms": 11151.72,
+      "top_shap_features": [
+        "min_hops_to_suspect_or_frozen",
+        "amount_to_income_ratio",
+        "pagerank"
+      ]
+    },
+    "smurfing_funnel": {
+      "events_processed": 9,
+      "max_risk_score": 71.59,
+      "cases_created": 3,
+      "latency_ms": 17077.83,
+      "top_shap_features": [
+        "min_hops_to_suspect_or_frozen",
+        "amount_to_income_ratio",
+        "pagerank"
+      ]
+    },
+    "rat_ato": {
+      "events_processed": 5,
+      "max_risk_score": 78.62,
+      "cases_created": 1,
+      "latency_ms": 11368.92,
+      "top_shap_features": [
+        "min_hops_to_suspect_or_frozen",
+        "amount_to_income_ratio",
+        "in_out_degree_ratio"
+      ]
+    },
+    "circular_layering": {
+      "events_processed": 8,
+      "max_risk_score": 72.63,
+      "cases_created": 3,
+      "latency_ms": 15620.79,
+      "top_shap_features": [
+        "min_hops_to_suspect_or_frozen",
+        "amount_to_income_ratio",
+        "in_out_degree_ratio"
+      ]
+    },
+    "mule_farm": {
+      "events_processed": 10,
+      "max_risk_score": 76.84,
+      "cases_created": 5,
+      "latency_ms": 18291.42,
+      "top_shap_features": [
+        "min_hops_to_suspect_or_frozen",
+        "amount_to_income_ratio",
+        "pagerank"
+      ]
+    }
+  },
+  "str_pdf_export": {
+    "account_id": "ACC_000678",
+    "generation_time_ms": 55.98,
+    "size_bytes": 9035,
+    "valid_pdf_header": true
+  },
+  "ml_test_metrics": {
+    "model_version": "cyberfin-v2.1-20261219052552",
+    "split_counts": {
+      "train_total": 7064,
+      "train_positives": 370,
+      "val_total": 1514,
+      "val_positives": 129,
+      "test_total": 1513,
+      "test_positives": 105,
+      "test_hard_negatives": 759
+    },
+    "decision_threshold": 0.2958,
+    "roc_auc": 0.9993,
+    "pr_auc": 0.9925,
+    "f1": 0.849,
+    "precision_at_top5pct": 1.0,
+    "recall_at_1pct_fpr": 0.981,
+    "unseen_account_test_count": 1449,
+    "unseen_account_pr_auc": 0.9883,
+    "gnn_standalone_pr_auc": 1.0,
+    "rule_only_hard_negative_fpr": 0.0184,
+    "hybrid_hard_negative_fpr": 0.0132,
+    "confusion_matrix": [
+      [
+        1372,
+        36
+      ],
+      [
+        1,
+        104
+      ]
+    ]
+  }
+}

@@ -10,7 +10,7 @@ from fastapi import APIRouter, HTTPException, Query
 from sqlalchemy import select
 
 from cyberfin.api.state import get_platform_state
-from cyberfin.db.models import Account, AuditLog, MuleRing
+from cyberfin.db.models import Account, AuditLog, Case, MuleRing
 from cyberfin.db.session import session_scope
 from cyberfin.engine.copilot import EvidenceGroundedCopilot, build_evidence_packet
 
@@ -69,15 +69,22 @@ def get_subgraph(
             shared_devs = {f"DEVICE::{d}" for d in _loads(ring.shared_devices_json)}
             shared_ips = {f"IP::{ip}" for ip in _loads(ring.shared_ips_json)}
             keep = members | shared_devs | shared_ips
-            risk_map = {
-                a.account_id: float(a.risk_score)
-                for a in session.execute(select(Account).where(Account.account_id.in_(members))).scalars().all()
+            acc_rows = session.execute(select(Account).where(Account.account_id.in_(members))).scalars().all()
+            risk_map = {a.account_id: float(a.risk_score) for a in acc_rows}
+            status_map = {a.account_id: a.status for a in acc_rows}
+            confirmed = {
+                c[0]
+                for c in session.execute(
+                    select(Case.account_id).where(Case.account_id.in_(members), Case.status == "CONFIRMED_MULE")
+                ).all()
             }
         nodes = [
             {
                 "id": n,
                 "entity_type": "ACCOUNT" if n in members else ("DEVICE" if n.startswith("DEVICE::") else "IP"),
                 "risk_score": risk_map.get(n, 85.0 if n in state.graph_eng.suspect_nodes else 50.0),
+                "status": status_map.get(n, "ACTIVE"),
+                "confirmed_mule": n in confirmed,
                 "is_suspect": n in state.graph_eng.suspect_nodes,
             }
             for n in sorted(keep)
@@ -99,7 +106,25 @@ def get_subgraph(
 
     if not account_id:
         raise HTTPException(status_code=400, detail="Provide either account_id or ring_id")
-    return state.graph_eng.get_ego_subgraph_payload(account_id, hops=hops, max_nodes=max_nodes)
+    payload = state.graph_eng.get_ego_subgraph_payload(account_id, hops=hops, max_nodes=max_nodes)
+    acc_ids = [n["id"] for n in payload["nodes"] if n.get("entity_type") == "ACCOUNT"]
+    if acc_ids:
+        with session_scope(state.engine) as session:
+            acc_rows = session.execute(select(Account).where(Account.account_id.in_(acc_ids))).scalars().all()
+            risk_map = {a.account_id: float(a.risk_score) for a in acc_rows}
+            status_map = {a.account_id: a.status for a in acc_rows}
+            confirmed = {
+                c[0]
+                for c in session.execute(
+                    select(Case.account_id).where(Case.account_id.in_(acc_ids), Case.status == "CONFIRMED_MULE")
+                ).all()
+            }
+        for n in payload["nodes"]:
+            if n.get("entity_type") == "ACCOUNT":
+                n["risk_score"] = risk_map.get(n["id"], 0.0)
+                n["status"] = status_map.get(n["id"], "ACTIVE")
+                n["confirmed_mule"] = n["id"] in confirmed
+    return payload
 
 
 @router.post("/rings/{ring_id}/ai-brief")

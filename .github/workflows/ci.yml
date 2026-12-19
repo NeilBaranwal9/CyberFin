@@ -1,0 +1,42 @@
+name: CyberFin V2 CI
+
+on:
+  push:
+    branches: ["main", "feat/**"]
+  pull_request:
+    branches: ["main"]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    env:
+      USE_NEO4J: "false"
+      CYBERFIN_FORCE_EMBEDDED: "1"
+      PYTHONUNBUFFERED: "1"
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install dependencies (CPU PyTorch + requirements)
+        run: |
+          python -m pip install --upgrade pip
+          pip install --index-url https://download.pytorch.org/whl/cpu "torch>=2.2.0"
+          pip install -r requirements.txt
+
+      - name: Static anti-hardcoding & hygiene audit
+        run: python scripts/audit_codebase.py
+
+      - name: Fresh-clone bootstrap (SQLite DB + LightGBM/GraphSAGE)
+        run: python scripts/bootstrap.py
+
+      - name: Run full regression, ML, E2E API, and Streamlit AppTest suite
+        run: pytest tests/ -v --tb=short
