@@ -1,145 +1,200 @@
-"""View 1: Live Operations Command Center with 5-typology One-Click Attack Injector."""
+"""View 1: Live Operations — Obsidian Intelligence Terminal."""
 from __future__ import annotations
 
-import pandas as pd
+from typing import Any, Dict, Optional
+
 import streamlit as st
 
-from cyberfin.ui.charts import build_risk_distribution_chart
+from cyberfin.ui.charts import PLOTLY_CONFIG, build_risk_distribution_chart
+from cyberfin.ui.components import (
+    render_empty_state,
+    render_kpi_strip,
+    render_risk_meter,
+    render_section_header,
+    render_status_pill,
+    render_top_command_bar,
+)
 from cyberfin.ui.data_client import CyberFinUIClient
-from cyberfin.ui.theme import (
-    esc,
+from cyberfin.ui.formatters import (
     format_dual_ts,
     format_inr,
     format_inr_compact,
-    page_header,
-    pill,
-    risk_tone,
+    format_signal_list,
+    format_status,
+    format_typology,
 )
+from cyberfin.ui.theme import esc, status_tone
 
-INJECTOR_BUTTONS = (
-    ("rat_ato", "Inject RAT Account Takeover"),
-    ("smurfing_funnel", "Inject Smurfing Funnel"),
-    ("dormant_passthrough", "Inject Dormant Pass-Through"),
-    ("circular_layering", "Inject Circular Layering"),
-    ("mule_farm", "Inject Mule Farm"),
+SCENARIO_SPECS = (
+    ("rat_ato", "RAT Account Takeover", "Remote-access overlay, impossible travel, IMPS drain"),
+    ("smurfing_funnel", "Smurfing Funnel", "Structured sub-₹50k transfers into I4C aggregator"),
+    ("dormant_passthrough", "Dormant Pass-Through", "34d quiet account reactivated and drained in minutes"),
+    ("circular_layering", "Circular Wash Loop", "4-hop rapid layering cycle retaining 2% fee per hop"),
+    ("mule_farm", "Shared-Infra Mule Farm", "5 accounts sharing rooted emulator and Tor exit IP"),
 )
 
 
 def _jump_to_entity(account_id: str) -> None:
     st.session_state["pending_account"] = account_id
-    st.session_state["pending_nav"] = "Entity 360 Workbench"
+    st.session_state["pending_nav"] = "Entity 360"
     st.rerun()
 
 
-def render(client: CyberFinUIClient) -> None:
-    summary = client.get_dashboard_summary()
-    mode_tone = "emerald" if client.mode_label == "API CONNECTED" else "cyan"
+def _render_live_ledger_html(events: list[Dict[str, Any]]) -> str:
+    rows_html = []
+    for e in events:
+        kind = str(e.get("kind", "TXN")).upper()
+        detail = str(e.get("detail", ""))
+        channel_lbl = detail.split(" ")[0] if kind == "TXN" and detail else "Cyber"
+        if channel_lbl not in {"UPI", "IMPS", "NEFT", "RTGS", "WIRE"}:
+            channel_lbl = "Cyber" if kind == "CYBER" else "Transfer"
+        amt = float(e.get("amount", 0.0))
+        amt_txt = format_inr(amt) if amt > 0 else "—"
+        dec = str(e.get("decision", "ALLOW")).upper()
+        sig_txt = format_signal_list(str(e.get("signals", "")))
+        if len(sig_txt) > 36:
+            sig_txt = sig_txt[:34] + "…"
+        rows_html.append(
+            "<tr>"
+            f'<td class="ob-mono" style="color:#8A8A94;font-size:0.73rem;white-space:nowrap;">{esc(format_dual_ts(e.get("timestamp")))}</td>'
+            f'<td class="ob-mono" style="color:#F4F4F5;font-size:0.78rem;white-space:nowrap;">{esc(e.get("account_id", ""))}</td>'
+            f'<td>{render_status_pill(channel_lbl, "focus" if kind == "CYBER" else "neutral")}</td>'
+            f'<td class="ob-mono" style="text-align:right;white-space:nowrap;color:#E4E4E7;">{esc(amt_txt)}</td>'
+            f'<td>{render_risk_meter(float(e.get("risk_score", 0.0)), width_px=56)}</td>'
+            f'<td>{render_status_pill(format_status(dec), status_tone(dec))}</td>'
+            f'<td style="color:#A1A1AA;font-size:0.76rem;max-width:210px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">{esc(sig_txt)}</td>'
+            "</tr>"
+        )
+    return (
+        '<div class="ob-table-wrap" style="max-height:420px;overflow-y:auto;">'
+        '<table class="ob-table">'
+        '<thead><tr>'
+        '<th>Timestamp (UTC / IST)</th><th>Account ID</th><th>Channel</th>'
+        '<th style="text-align:right;">Amount</th><th>Risk Score</th>'
+        '<th>Decision</th><th>Primary Signal</th>'
+        '</tr></thead>'
+        f'<tbody>{"".join(rows_html)}</tbody></table></div>'
+    )
+
+
+def render(client: CyberFinUIClient, summary: Optional[Dict[str, Any]] = None) -> None:
+    summary = summary or client.get_dashboard_summary()
     st.markdown(
-        page_header(
-            "Live Operations Command Center",
-            "Real-time cyber-financial risk fusion, live attack simulation, and scored event telemetry.",
-            pill(client.mode_label, mode_tone) + " " + pill(summary.get("model_version", "unknown"), "slate"),
+        render_top_command_bar(
+            "Live Operations",
+            "Real-time cyber-financial fusion stream, portfolio risk posture, and adversarial pipeline testing.",
+            mode_label=client.mode_label,
+            model_version=str(summary.get("model_version", "")),
+            p95_latency_ms=float(summary.get("p95_latency_ms", 0.0)),
         ),
         unsafe_allow_html=True,
     )
 
-    # 6-metric executive KPI ribbon
-    k1, k2, k3, k4, k5, k6 = st.columns(6)
-    k1.metric("Monitored Accounts", f"{summary['total_accounts']:,}")
-    k2.metric("Critical / High Alerts", f"{summary['critical_alerts']} / {summary['high_alerts']}")
-    k3.metric("Active Mule Rings", f"{summary['active_mule_rings']}")
-    k4.metric("Blocked / Frozen Vol", format_inr_compact(summary["blocked_volume_inr"]))
-    k5.metric("Model Test PR-AUC", f"{summary['model_pr_auc']:.4f}")
-    k6.metric("p95 Latency", f"{summary['p95_latency_ms']:.1f} ms")
+    st.markdown(
+        render_kpi_strip(
+            [
+                {"label": "Monitored Accounts", "value": f"{summary['total_accounts']:,}", "sub": f"{summary['frozen_accounts']} frozen"},
+                {"label": "Critical Alerts", "value": f"{summary['critical_alerts']}", "sub": f"{summary['high_alerts']} elevated", "tone": "critical" if summary["critical_alerts"] > 0 else "healthy"},
+                {"label": "Open Cases", "value": f"{summary['open_cases']}", "sub": "Triage active"},
+                {"label": "Active Mule Rings", "value": f"{summary['active_mule_rings']}", "sub": "Louvain + cycles", "tone": "warning" if summary["active_mule_rings"] > 0 else "healthy"},
+                {"label": "Blocked Volume", "value": format_inr_compact(summary["blocked_volume_inr"]), "sub": "Cumulative INR"},
+                {"label": "Model Test PR-AUC", "value": f"{summary['model_pr_auc']:.4f}", "sub": f"ROC {summary['model_roc_auc']:.4f}", "tone": "healthy"},
+            ]
+        ),
+        unsafe_allow_html=True,
+    )
 
-    st.markdown('<hr class="soc-divider"/>', unsafe_allow_html=True)
+    # Asymmetric 2-column command workspace
+    col_left, col_right = st.columns([2.1, 1.0], gap="medium")
 
-    # One-Click Live Attack Injector Bar
-    hdr_l, hdr_r = st.columns([3.5, 1.5])
-    with hdr_l:
-        st.markdown('<p class="soc-label">One-Click Live Attack Injector (Executes Full 4-Layer Pipeline)</p>', unsafe_allow_html=True)
-    with hdr_r:
-        auto_refresh = st.toggle("Auto-Refresh Live Feed", value=False, key="live_auto_refresh")
-
-    btn_cols = st.columns(5)
-    for col, (typ_key, label) in zip(btn_cols, INJECTOR_BUTTONS):
-        with col:
-            if st.button(label, key=f"inj_btn_{typ_key}", use_container_width=True):
-                with st.spinner(f"Injecting {typ_key} through ingestion and 4-layer scorer..."):
-                    result = client.inject_attack(typ_key)
-                st.session_state["last_injection_result"] = result
-                st.rerun()
-
-    last_inj = st.session_state.get("last_injection_result")
-    if last_inj:
-        accounts = last_inj.get("injected_accounts", [])
-        primary_acc = accounts[0] if accounts else ""
-        cases = last_inj.get("created_case_ids", [])
+    with col_left:
         st.markdown(
-            '<div class="soc-card">'
-            f'<div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">'
-            f'<div>{pill("ATTACK CAUGHT LIVE", "rose")} '
-            f'<span class="soc-mono" style="margin-left:8px;color:#F9FAFB;"><b>{esc(last_inj.get("typology", ""))}</b></span> '
-            f'<span style="color:#94A3B8;font-size:0.84rem;margin-left:10px;">'
-            f'Max Risk: <b style="color:#FB7185;">{float(last_inj.get("max_risk_score", 0.0)):.2f}</b> · '
-            f'Events: <b>{int(last_inj.get("events_processed", 0))}</b> · '
-            f'Cases: <b>{esc(", ".join(cases[:3]) or "none")}</b> · '
-            f'Latency: <b>{float(last_inj.get("latency_ms", 0.0)):.1f} ms</b>'
-            f'</span></div>'
-            f'<div class="soc-mono" style="color:#94A3B8;">Accounts: {esc(", ".join(accounts[:4]))}</div>'
+            render_section_header("Telemetry", "Live Detection Stream", "Latest 18 events"),
+            unsafe_allow_html=True,
+        )
+        events = client.get_recent_events(limit=18)
+        if events:
+            st.markdown(_render_live_ledger_html(events), unsafe_allow_html=True)
+        else:
+            st.markdown(render_empty_state("No scored events", "Inject an adversarial scenario to stream live assessments."), unsafe_allow_html=True)
+
+        accounts_list = client.list_accounts(limit=1000)
+        st.markdown('<div style="height:8px;"></div>', unsafe_allow_html=True)
+        st.plotly_chart(
+            build_risk_distribution_chart(accounts_list),
+            use_container_width=True,
+            config=PLOTLY_CONFIG,
+        )
+
+    with col_right:
+        st.markdown(
+            '<div class="ob-panel" style="padding:14px 16px;margin-bottom:8px;">'
+            '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">'
+            '<span class="ob-eyebrow" style="margin:0;">Adversarial Injector</span>'
+            f'{render_status_pill("Live Pipeline", "healthy", dot=True)}'
+            '</div>'
+            '<div style="font-size:0.78rem;color:#A1A1AA;line-height:1.45;">'
+            'Routes synthetic multi-step attacks through real ingestion, graph scoring, SHAP attribution, and case creation.'
             '</div></div>',
             unsafe_allow_html=True,
         )
-        if primary_acc:
-            if st.button(f"Investigate Caught Account -> ({primary_acc})", key="jump_caught_acc", type="primary"):
-                _jump_to_entity(primary_acc)
 
-    st.markdown('<hr class="soc-divider"/>', unsafe_allow_html=True)
+        for typ_key, title, desc in SCENARIO_SPECS:
+            c_txt, c_btn = st.columns([2.6, 0.9], gap="small")
+            with c_txt:
+                st.markdown(
+                    '<div style="padding:6px 2px 6px 2px;">'
+                    f'<div style="font-size:0.81rem;font-weight:500;color:#F4F4F5;">{esc(title)}</div>'
+                    f'<div style="font-size:0.72rem;color:#8A8A94;line-height:1.35;">{esc(desc)}</div>'
+                    '</div>',
+                    unsafe_allow_html=True,
+                )
+            with c_btn:
+                st.markdown('<div style="height:4px;"></div>', unsafe_allow_html=True)
+                if st.button("Run", key=f"inj_btn_{typ_key}", use_container_width=True):
+                    with st.spinner(f"Running {title}..."):
+                        result = client.inject_attack(typ_key)
+                    st.session_state["last_injection_result"] = result
+                    st.rerun()
+            st.markdown('<hr class="ob-divider" style="margin:4px 0;"/>', unsafe_allow_html=True)
 
-    # Split: Live Event Stream + Risk Distribution Histogram
-    left, right = st.columns([1.85, 1.0])
-    with left:
-        st.markdown("#### Real-Time Scored Event Stream")
-        events = client.get_recent_events(limit=40)
-        if events:
-            df = pd.DataFrame(
-                [
-                    {
-                        "Timestamp": format_dual_ts(e["timestamp"]),
-                        "Kind": e["kind"],
-                        "Account ID": e["account_id"],
-                        "Activity": e["detail"],
-                        "Amount": format_inr(e["amount"]) if e["amount"] > 0 else "—",
-                        "Risk": f"{float(e['risk_score']):.1f}",
-                        "Decision": e["decision"],
-                        "Triggered Rules / Signal": e["signals"],
-                    }
-                    for e in events
-                ]
+        # Post-injection incident capture card
+        last_inj = st.session_state.get("last_injection_result")
+        if last_inj:
+            accounts = last_inj.get("injected_accounts", [])
+            primary_acc = accounts[0] if accounts else ""
+            cases = last_inj.get("created_case_ids", [])
+            peak = float(last_inj.get("max_risk_score", 0.0))
+            st.markdown(
+                '<div class="ob-panel" style="border-color:rgba(229,72,77,0.34);background:rgba(229,72,77,0.06);margin-top:10px;">'
+                '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">'
+                f'{render_status_pill("Scenario Captured", "critical", dot=True)}'
+                f'<span class="ob-mono" style="font-size:0.72rem;color:#A1A1AA;">{float(last_inj.get("latency_ms", 0.0)):.0f} ms</span>'
+                '</div>'
+                f'<div style="font-size:0.86rem;font-weight:600;color:#F4F4F5;margin-bottom:6px;">{esc(format_typology(str(last_inj.get("typology", ""))))}</div>'
+                '<div class="ob-mono" style="font-size:0.74rem;color:#A1A1AA;line-height:1.7;">'
+                f'Peak risk: <span style="color:#F87171;">{peak:.2f}</span> · Events: {int(last_inj.get("events_processed", 0))}<br/>'
+                f'Account: <span style="color:#F4F4F5;">{esc(", ".join(accounts[:2]))}</span><br/>'
+                f'Case ID: <span style="color:#F4F4F5;">{esc(", ".join(cases[:2]) or "None")}</span>'
+                '</div></div>',
+                unsafe_allow_html=True,
             )
-            st.dataframe(df, use_container_width=True, hide_index=True, height=340)
-        else:
-            st.info("No live events recorded yet.")
+            if primary_acc:
+                if st.button("Inspect Caught Account ->", key="jump_caught_acc", type="primary", use_container_width=True):
+                    _jump_to_entity(primary_acc)
 
-    with right:
-        accounts_list = client.list_accounts(limit=1000)
-        st.plotly_chart(build_risk_distribution_chart(accounts_list), use_container_width=True)
-        high_top = accounts_list[:5]
-        if high_top:
-            st.markdown('<p class="soc-label">Highest-Risk Entities</p>', unsafe_allow_html=True)
-            for row in high_top:
-                c_a, c_b = st.columns([2.2, 1.2])
-                with c_a:
-                    risk_lbl = f"{row['risk_score']:.1f}"
-                    st.markdown(
-                        f'<span class="soc-mono" style="color:#F3F4F6;">{esc(row["account_id"])}</span> '
-                        f'{pill(risk_lbl, risk_tone(row["risk_score"]))} '
-                        f'{pill(row["status"], "rose" if row["status"] == "FROZEN" else "slate")}',
-                        unsafe_allow_html=True,
-                    )
-                with c_b:
-                    if st.button("Inspect", key=f"quick_inspect_{row['account_id']}", use_container_width=True):
-                        _jump_to_entity(row["account_id"])
-
-    if auto_refresh:
-        st.caption("Auto-refresh enabled — click Refresh Data in the sidebar or disable toggle when inspecting rows.")
+        # Compact watch-list of top 4 highest-risk accounts
+        st.markdown(render_section_header("Priority", "Highest-Risk Entities", "Top 4"), unsafe_allow_html=True)
+        for row in accounts_list[:4]:
+            r_l, r_b = st.columns([2.4, 0.9], gap="small")
+            with r_l:
+                st.markdown(
+                    '<div style="display:flex;align-items:center;justify-content:space-between;padding:4px 0;">'
+                    f'<span class="ob-mono" style="font-size:0.77rem;color:#E4E4E7;">{esc(row["account_id"])}</span>'
+                    f'{render_risk_meter(float(row["risk_score"]), width_px=42)}'
+                    '</div>',
+                    unsafe_allow_html=True,
+                )
+            with r_b:
+                if st.button("Open", key=f"quick_open_{row['account_id']}", use_container_width=True):
+                    _jump_to_entity(row["account_id"])

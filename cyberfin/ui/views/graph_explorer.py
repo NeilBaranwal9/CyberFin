@@ -1,20 +1,34 @@
-"""View 4: Interactive Mule Ring & Circular Wash-Loop Graph Explorer."""
+"""View 4: Network Graph & Mule Ring Explorer — Obsidian Intelligence Terminal."""
 from __future__ import annotations
 
-import pandas as pd
+from typing import Any, Dict, Optional
+
 import streamlit as st
 import streamlit.components.v1 as components
 
+from cyberfin.ui.components import (
+    render_dossier_kv,
+    render_empty_state,
+    render_risk_meter,
+    render_section_header,
+    render_status_pill,
+    render_top_command_bar,
+)
 from cyberfin.ui.data_client import CyberFinUIClient
+from cyberfin.ui.formatters import format_detection_method, format_inr, format_typology
 from cyberfin.ui.graph_view import render_subgraph_html
-from cyberfin.ui.theme import esc, format_inr, page_header, pill, risk_tone
+from cyberfin.ui.theme import esc, risk_tone
 
 
-def render(client: CyberFinUIClient) -> None:
+def render(client: CyberFinUIClient, summary: Optional[Dict[str, Any]] = None) -> None:
+    summary = summary or client.get_dashboard_summary()
     st.markdown(
-        page_header(
-            "Mule Ring & Wash-Loop Graph Explorer",
-            "Inspect multi-entity Louvain clusters, shared-device/IP farms, and rapid circular layering loops.",
+        render_top_command_bar(
+            "Network Graph",
+            "Explore Louvain mule rings, shared-device/IP clusters, and rapid circular wash-loop paths.",
+            mode_label=client.mode_label,
+            model_version=str(summary.get("model_version", "")),
+            p95_latency_ms=float(summary.get("p95_latency_ms", 0.0)),
         ),
         unsafe_allow_html=True,
     )
@@ -23,140 +37,147 @@ def render(client: CyberFinUIClient) -> None:
     accounts = client.list_accounts(limit=300)
     acc_ids = [a["account_id"] for a in accounts]
 
-    mode_col, sel_col, hop_col = st.columns([1.2, 2.5, 1.0])
-    with mode_col:
-        explore_mode = st.radio(
-            "Explorer Mode",
-            ["Detected Mule Ring", "Account Ego-Subgraph"],
-            horizontal=False,
+    # Single top control ribbon
+    c_mode, c_sel, c_hop = st.columns([1.2, 2.5, 0.9], gap="small")
+    with c_mode:
+        explore_mode = st.selectbox(
+            "Mode",
+            ["Detected Mule Rings", "Account Ego Subgraph"],
             key="graph_explore_mode",
         )
 
-    ring_choice_id = None
-    ego_account_id = None
+    ring_choice_id: Optional[str] = None
+    ego_account_id: Optional[str] = None
+    selected_ring: Optional[Dict[str, Any]] = None
     hops = 1
-    selected_ring_meta = None
 
-    with sel_col:
-        if explore_mode == "Detected Mule Ring":
+    with c_sel:
+        if explore_mode == "Detected Mule Rings":
             if not rings:
-                st.info("No mule rings detected yet.")
+                st.markdown(render_empty_state("No mule rings detected", "Inject a mule farm or circular wash loop to populate ring clusters.", icon="share"), unsafe_allow_html=True)
                 return
-            labels = {
-                f"{r['ring_id']}  |  {r['detection_method']}  |  {r['size']} accts  |  Risk {r['ring_risk_score']:.1f}  |  {format_inr(r['total_volume'])}": r
+            ring_labels = {
+                f"{r['ring_id']}  ·  {format_detection_method(r['detection_method'])}  ·  {r['size']} accts  ·  {format_inr(r['total_volume'])}": r
                 for r in rings
             }
-            chosen = st.selectbox("Select Mule Ring", list(labels.keys()), key="graph_ring_select")
-            selected_ring_meta = labels[chosen]
-            ring_choice_id = selected_ring_meta["ring_id"]
+            chosen_ring_lbl = st.selectbox("Select Ring", list(ring_labels.keys()), key="graph_ring_select")
+            selected_ring = ring_labels[chosen_ring_lbl]
+            ring_choice_id = selected_ring["ring_id"]
         else:
             if not acc_ids:
-                st.info("No accounts available.")
+                st.markdown(render_empty_state("No accounts found", "Seed the database first."), unsafe_allow_html=True)
                 return
             ego_account_id = st.selectbox("Target Account ID", acc_ids, key="graph_ego_account")
 
-    with hop_col:
-        if explore_mode == "Account Ego-Subgraph":
-            hops = st.selectbox("Subgraph Hops", [1, 2], index=0, key="graph_hops_select")
-        else:
-            st.metric("Ring Members", selected_ring_meta["size"] if selected_ring_meta else 0)
+    with c_hop:
+        hops = st.selectbox("Hops", [1, 2], index=0, key="graph_hops_select", disabled=(explore_mode == "Detected Mule Rings"))
 
-    # Filter toggles
-    t1, t2, t3, t4 = st.columns(4)
-    show_tx = t1.checkbox("Show Transactions", value=True, key="graph_show_tx")
-    show_dev = t2.checkbox("Show Shared Devices", value=True, key="graph_show_dev")
-    show_ip = t3.checkbox("Show Shared IPs", value=True, key="graph_show_ip")
-    hl_cycles = t4.checkbox("Highlight Detected Wash-Loop Cycles", value=True, key="graph_hl_cycles")
+    t1, t2, t3, t4, _ = st.columns([1.0, 1.0, 0.9, 1.5, 0.6], gap="small")
+    show_tx = t1.toggle("Transactions", value=True, key="graph_show_tx")
+    show_dev = t2.toggle("Shared Devices", value=True, key="graph_show_dev")
+    show_ip = t3.toggle("Shared IPs", value=True, key="graph_show_ip")
+    hl_cycles = t4.toggle("Highlight Wash-Loop Cycles", value=True, key="graph_hl_cycles")
 
-    payload = client.get_subgraph(
-        ring_id=ring_choice_id,
-        account_id=ego_account_id,
-        hops=int(hops),
-    )
-
-    cycles = payload.get("cycles", [])
+    payload = client.get_subgraph(ring_id=ring_choice_id, account_id=ego_account_id, hops=int(hops))
     nodes = payload.get("nodes", [])
     edges = payload.get("edges", [])
+    cycles = payload.get("cycles", [])
 
-    st.markdown(
-        '<div style="margin:6px 0 10px 0;">'
-        f'{pill(f"Nodes: {len(nodes)}", "cyan")} '
-        f'{pill(f"Edges: {len(edges)}", "slate")} '
-        f'{pill(f"Wash Cycles: {len(cycles)}", "rose" if cycles else "emerald")} '
-        f'{pill("ACCOUNT = Circle (Risk Color)", "slate")} '
-        f'{pill("DEVICE = Purple Hexagon", "slate")} '
-        f'{pill("IP = Cyan Diamond", "slate")}'
-        '</div>',
-        unsafe_allow_html=True,
-    )
+    # Asymmetric [2.4, 1.0] split
+    g_col, d_col = st.columns([2.4, 1.0], gap="medium")
 
-    if nodes:
-        graph_html = render_subgraph_html(
-            payload,
-            show_transactions=show_tx,
-            show_devices=show_dev,
-            show_ips=show_ip,
-            highlight_cycles=hl_cycles,
-            height_px=500,
-        )
-        components.html(graph_html, height=520, scrolling=False)
-    else:
-        st.info("No graph nodes match this selection.")
+    with g_col:
+        meta_txt = f"{len(nodes)} nodes · {len(edges)} edges · {len(cycles)} wash loops"
+        st.markdown(render_section_header("Topology Canvas", ring_choice_id or ego_account_id or "Subgraph", meta_txt), unsafe_allow_html=True)
+        if nodes:
+            html_canvas = render_subgraph_html(
+                payload,
+                show_transactions=show_tx,
+                show_devices=show_dev,
+                show_ips=show_ip,
+                highlight_cycles=hl_cycles,
+                height_px=620,
+                show_legend=True,
+            )
+            components.html(html_canvas, height=630, scrolling=False)
+        else:
+            st.markdown(render_empty_state("Empty subgraph", "Enable at least one edge filter or pick another entity.", icon="share"), unsafe_allow_html=True)
 
-    if cycles:
-        st.markdown("#### Detected Rapid Circular Wash Loops")
-        st.dataframe(
-            pd.DataFrame(
-                [
-                    {
-                        "Cycle ID": c.get("cycle_id", ""),
-                        "Hops": c.get("length", 0),
-                        "Span (min)": c.get("span_minutes", 0.0),
-                        "Est. Volume": format_inr(c.get("total_volume", 0.0)),
-                        "Path": " -> ".join(c.get("nodes", [])),
-                    }
-                    for c in cycles
-                ]
-            ),
-            use_container_width=True,
-            hide_index=True,
-        )
-
-    if selected_ring_meta:
-        st.markdown('<hr class="soc-divider"/>', unsafe_allow_html=True)
-        m_col, b_col = st.columns([1.8, 1.2])
-        with m_col:
-            st.markdown(f"#### Ring Members — `{selected_ring_meta['ring_id']}`")
-            member_ids = selected_ring_meta.get("member_account_ids", [])
-            member_rows = [
-                {
-                    "Account ID": m,
-                    "Role": "Member",
-                    "Ring Risk": selected_ring_meta["ring_risk_score"],
-                }
-                for m in member_ids
-            ]
-            st.dataframe(pd.DataFrame(member_rows), use_container_width=True, hide_index=True, height=240)
-            st.caption(
-                f"Shared Devices: {', '.join(selected_ring_meta.get('shared_devices', [])) or 'none'}  |  "
-                f"Shared IPs: {', '.join(selected_ring_meta.get('shared_ips', [])) or 'none'}"
+    with d_col:
+        st.markdown(render_section_header("Dossier", "Cluster Inspector"), unsafe_allow_html=True)
+        if selected_ring:
+            r_score = float(selected_ring["ring_risk_score"])
+            shared_devs = selected_ring.get("shared_devices", [])
+            shared_ips = selected_ring.get("shared_ips", [])
+            st.markdown(
+                '<div class="ob-panel">'
+                '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">'
+                f'<span class="ob-mono" style="font-size:0.9rem;font-weight:600;color:#F4F4F5;">{esc(selected_ring["ring_id"])}</span>'
+                f'{render_status_pill(format_detection_method(selected_ring["detection_method"]), risk_tone(r_score))}'
+                '</div>'
+                f'<div style="margin-bottom:10px;">{render_risk_meter(r_score, width_px=120)}</div>'
+                f'{render_dossier_kv([("Total Volume", format_inr(float(selected_ring["total_volume"]))), ("Members", str(selected_ring["size"])), ("Shared Devices", str(len(shared_devs))), ("Shared IPs", str(len(shared_ips)))], columns=2)}'
+                f'<div class="ob-mono" style="font-size:0.70rem;color:#8A8A94;margin-top:8px;word-break:break-word;">'
+                f'Dev: {esc(", ".join(shared_devs[:3]) or "None")}<br/>'
+                f'IPs: {esc(", ".join(shared_ips[:3]) or "None")}'
+                '</div></div>',
+                unsafe_allow_html=True,
             )
 
-        with b_col:
-            st.markdown("#### Ring AI Intelligence Brief")
-            if st.button("Generate Ring AI Brief", key=f"ring_ai_btn_{selected_ring_meta['ring_id']}", type="primary", use_container_width=True):
-                with st.spinner("Generating evidence-grounded cluster brief..."):
-                    brief = client.generate_ring_ai_brief(selected_ring_meta["ring_id"])
-                st.session_state[f"ring_brief_{selected_ring_meta['ring_id']}"] = brief
+            if st.button("Generate Ring AI Brief", key=f"ring_ai_btn_{selected_ring['ring_id']}", type="primary", use_container_width=True):
+                with st.spinner("Generating grounded cluster brief..."):
+                    brief = client.generate_ring_ai_brief(selected_ring["ring_id"])
+                st.session_state[f"ring_brief_{selected_ring['ring_id']}"] = brief
 
-            ring_brief = st.session_state.get(f"ring_brief_{selected_ring_meta['ring_id']}")
+            ring_brief = st.session_state.get(f"ring_brief_{selected_ring['ring_id']}")
             if ring_brief:
                 st.markdown(
-                    '<div class="soc-card">'
-                    f'{pill(ring_brief.get("mode", "grounded"), "cyan")} '
-                    f'{pill(ring_brief.get("detected_typology", "Cluster"), risk_tone(selected_ring_meta["ring_risk_score"]))}'
-                    f'<p style="color:#E5E7EB;font-size:0.86rem;margin-top:10px;">{esc(ring_brief.get("executive_summary", ""))}</p>'
-                    f'<p style="color:#94A3B8;font-size:0.8rem;margin-top:6px;"><b>STR Narrative:</b> {esc(ring_brief.get("str_narrative", ""))}</p>'
+                    '<div class="ob-panel" style="padding:12px 14px;margin-top:8px;">'
+                    f'<div style="margin-bottom:6px;">{render_status_pill(format_typology(str(ring_brief.get("detected_typology", "Cluster"))), "critical")}</div>'
+                    f'<p style="color:#E4E4E7;font-size:0.79rem;line-height:1.45;margin:0 0 6px 0;">{esc(ring_brief.get("executive_summary", ""))}</p>'
+                    f'<div class="ob-eyebrow">STR Draft</div>'
+                    f'<p style="color:#A1A1AA;font-size:0.75rem;line-height:1.42;margin:0;">{esc(ring_brief.get("str_narrative", ""))}</p>'
                     '</div>',
                     unsafe_allow_html=True,
                 )
+
+            members = selected_ring.get("member_account_ids", [])
+            if members:
+                st.markdown(render_section_header("Members", "Cluster Accounts", f"{len(members)} total"), unsafe_allow_html=True)
+                picked_member = st.selectbox("Inspect Member", members, key=f"ring_member_pick_{selected_ring['ring_id']}", label_visibility="collapsed")
+                if st.button("Inspect in Entity 360 ->", key="ring_jump_e360_btn", use_container_width=True):
+                    st.session_state["pending_account"] = picked_member
+                    st.session_state["pending_nav"] = "Entity 360"
+                    st.rerun()
+        else:
+            st.markdown(
+                '<div class="ob-panel">'
+                f'{render_dossier_kv([("Center", str(ego_account_id or "—")), ("Hops", f"{hops}-Hop"), ("Visible Nodes", str(len(nodes))), ("Visible Edges", str(len(edges)))], columns=2)}'
+                '</div>',
+                unsafe_allow_html=True,
+            )
+            if ego_account_id:
+                if st.button("Inspect in Entity 360 ->", key="ego_jump_e360_btn", type="primary", use_container_width=True):
+                    st.session_state["pending_account"] = ego_account_id
+                    st.session_state["pending_nav"] = "Entity 360"
+                    st.rerun()
+
+        if cycles:
+            cyc_html = []
+            for c in cycles[:5]:
+                path_str = " → ".join(c.get("nodes", []))
+                cyc_html.append(
+                    '<div style="padding:7px 0;border-bottom:1px solid rgba(255,255,255,0.05);">'
+                    f'<div style="display:flex;justify-content:space-between;align-items:center;">'
+                    f'<span class="ob-mono" style="font-size:0.74rem;color:#F87171;">{esc(c.get("cycle_id", ""))} · {c.get("length", 0)} hops</span>'
+                    f'<span class="ob-mono" style="font-size:0.71rem;color:#A1A1AA;">{c.get("span_minutes", 0):.1f}m</span>'
+                    '</div>'
+                    f'<div class="ob-mono" style="font-size:0.68rem;color:#8A8A94;margin-top:3px;word-break:break-word;">{esc(path_str)}</div>'
+                    '</div>'
+                )
+            st.markdown(
+                '<div class="ob-panel" style="margin-top:10px;padding:12px 14px;">'
+                '<div class="ob-eyebrow">Detected Wash Loops</div>'
+                f'{"".join(cyc_html)}</div>',
+                unsafe_allow_html=True,
+            )

@@ -39,13 +39,6 @@ ACCENT_FOCUS = "#3B82F6"
 ACCENT_FOCUS_BG = "rgba(59, 130, 246, 0.10)"
 ACCENT_FOCUS_BORDER = "rgba(59, 130, 246, 0.28)"
 
-# Legacy token aliases kept for backwards-compatible imports during Phase R1 -> R2 transition
-ACCENT_EMERALD = ACCENT_HEALTHY
-ACCENT_AMBER = ACCENT_WARNING
-ACCENT_ROSE = ACCENT_CRITICAL
-ACCENT_CYAN = "#94A3B8"
-ACCENT_PURPLE = "#7C8396"
-
 # Inline monochrome Lucide-style SVGs (14-16px, stroke-width=1.75, fill=none)
 _SVG_PATHS: Dict[str, str] = {
     "brand": '<polygon points="12 2 21 7 21 17 12 22 3 17 3 7 12 2"/><path d="m12 22 0-10"/><path d="m21 7-9 5-9-5"/>',
@@ -78,6 +71,64 @@ def svg_icon(name: str, size: int = 15, color: str = "currentColor", stroke_widt
         f'fill="none" stroke="{esc(color)}" stroke-width="{stroke_width}" stroke-linecap="round" '
         f'stroke-linejoin="round" aria-hidden="true" style="flex-shrink:0;vertical-align:middle;">{inner}</svg>'
     )
+
+
+def _svg_data_uri(name: str, color: str = "#A1A1AA", stroke_width: float = 1.75) -> str:
+    from urllib.parse import quote
+
+    inner = _SVG_PATHS.get(name, _SVG_PATHS["activity"])
+    raw = (
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" '
+        f'fill="none" stroke="{color}" stroke-width="{stroke_width}" stroke-linecap="round" '
+        f'stroke-linejoin="round">{inner}</svg>'
+    )
+    return f"url(\"data:image/svg+xml,{quote(raw)}\")"
+
+
+def build_sidebar_nav_css(open_critical_cases: int, active_key: str) -> str:
+    """Inject monochrome SVG icons and live critical count pill into flat sidebar nav buttons."""
+    icon_map = {
+        "nav_btn_live_ops": "activity",
+        "nav_btn_case_queue": "inbox",
+        "nav_btn_entity_360": "user",
+        "nav_btn_graph_explorer": "share",
+        "nav_btn_ml_governance": "cpu",
+        "nav_btn_audit_log": "file",
+    }
+    rules = []
+    for key, icon_name in icon_map.items():
+        is_active = key == active_key
+        icon_color = "#F4F4F5" if is_active else "#8A8A94"
+        uri = _svg_data_uri(icon_name, color=icon_color)
+        rules.append(
+            f"section[data-testid='stSidebar'] .st-key-{key} button {{"
+            "position: relative; padding-left: 32px !important; }}"
+            f"section[data-testid='stSidebar'] .st-key-{key} button::before {{"
+            "content: ''; position: absolute; left: 10px; top: 50%; transform: translateY(-50%); "
+            f"width: 14px; height: 14px; background-image: {uri}; background-repeat: no-repeat; "
+            "background-size: 14px 14px; }}"
+        )
+    if open_critical_cases > 0:
+        count_txt = esc(str(min(open_critical_cases, 999)))
+        rules.append(
+            "section[data-testid='stSidebar'] .st-key-nav_btn_case_queue button::after {"
+            f"content: '{count_txt}'; position: absolute; right: 10px; top: 50%; transform: translateY(-50%); "
+            "font-family: 'JetBrains Mono', monospace; font-size: 10px; font-weight: 600; "
+            "padding: 1px 6px; border-radius: 4px; "
+            f"background: {ACCENT_CRITICAL_BG}; color: #F87171; border: 1px solid {ACCENT_CRITICAL_BORDER}; }}"
+        )
+    sync_uri = _svg_data_uri("refresh", color="#A1A1AA")
+    rules.append(
+        "section[data-testid='stSidebar'] .st-key-sidebar_sync_btn button {"
+        "position: relative; justify-content: center !important; padding-left: 28px !important; "
+        "background: #141418 !important; border: 1px solid rgba(255,255,255,0.08) !important; "
+        "color: #A1A1AA !important; font-size: 0.76rem !important; min-height: 30px !important; }"
+        "section[data-testid='stSidebar'] .st-key-sidebar_sync_btn button::before {"
+        "content: ''; position: absolute; left: 10px; top: 50%; transform: translateY(-50%); "
+        f"width: 12px; height: 12px; background-image: {sync_uri}; background-repeat: no-repeat; "
+        "background-size: 12px 12px; }"
+    )
+    return "<style>" + "\n".join(rules) + "</style>"
 
 
 OBSIDIAN_CSS = f"""
@@ -472,9 +523,6 @@ OBSIDIAN_CSS = f"""
 </style>
 """
 
-# Backwards-compat alias for legacy dashboard_enhanced.py during Phase R1 -> R2 transition
-SOC_CSS = OBSIDIAN_CSS
-
 
 def esc(value: object) -> str:
     """Strictly escape any dynamic DB or user value before injecting into HTML."""
@@ -497,12 +545,6 @@ def normalize_tone(tone: str) -> str:
         "focus": "focus",
     }
     return mapping.get(str(tone or "").lower(), "neutral")
-
-
-def pill(label: object, tone: str = "neutral") -> str:
-    """Render a compact hairline semantic badge with strictly escaped text."""
-    safe = normalize_tone(tone)
-    return f'<span class="ob-pill ob-pill-{safe}">{esc(label)}</span>'
 
 
 def risk_tone(score: float) -> str:
@@ -534,16 +576,6 @@ def status_tone(status: str) -> str:
     return "neutral"
 
 
-def page_header(title: str, subtitle: str, right_badge_html: str = "") -> str:
-    """Backwards-compat header wrapper styled with Obsidian hairline tokens."""
-    return (
-        '<div class="ob-topbar">'
-        f'<div><p class="ob-title">{esc(title)}</p><p class="ob-subtitle">{esc(subtitle)}</p></div>'
-        f'<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">{right_badge_html}</div>'
-        '</div>'
-    )
-
-
 __all__ = [
     "BG_CANVAS",
     "BG_SURFACE",
@@ -560,21 +592,14 @@ __all__ = [
     "ACCENT_WARNING",
     "ACCENT_HEALTHY",
     "ACCENT_FOCUS",
-    "ACCENT_EMERALD",
-    "ACCENT_AMBER",
-    "ACCENT_ROSE",
-    "ACCENT_CYAN",
-    "ACCENT_PURPLE",
     "OBSIDIAN_CSS",
-    "SOC_CSS",
     "svg_icon",
+    "build_sidebar_nav_css",
     "esc",
     "normalize_tone",
-    "pill",
     "risk_tone",
     "risk_color",
     "status_tone",
-    "page_header",
     "format_inr",
     "format_inr_compact",
     "format_dual_ts",

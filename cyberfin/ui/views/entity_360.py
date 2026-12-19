@@ -1,60 +1,132 @@
-"""View 3: Entity 360 Investigation Workbench with SHAP waterfall, actions, timeline, and STR PDF."""
+"""View 3: Entity 360 Investigation Workbench — Obsidian Intelligence Terminal."""
 from __future__ import annotations
 
-import pandas as pd
+from typing import Any, Dict, List, Optional
+
 import streamlit as st
 import streamlit.components.v1 as components
 
 from cyberfin.ui.charts import (
+    PLOTLY_CONFIG,
     build_interleaved_timeline_chart,
-    build_score_fusion_chart,
     build_shap_waterfall,
 )
-from cyberfin.ui.data_client import CyberFinUIClient
-from cyberfin.ui.graph_view import render_subgraph_html
-from cyberfin.ui.theme import (
-    esc,
-    format_dual_ts,
-    format_inr,
-    page_header,
-    pill,
-    risk_tone,
-    status_tone,
+from cyberfin.ui.components import (
+    layer_bar_row,
+    render_empty_state,
+    render_risk_arc_gauge,
+    render_section_header,
+    render_status_pill,
+    render_top_command_bar,
 )
+from cyberfin.ui.data_client import CyberFinUIClient
+from cyberfin.ui.formatters import (
+    format_channel,
+    format_detection_method,
+    format_dual_ts,
+    format_event_type,
+    format_inr,
+    format_kyc,
+    format_registry_source,
+    format_rule_name,
+    format_status,
+    format_time_delta,
+    format_typology,
+)
+from cyberfin.ui.graph_view import render_subgraph_html
+from cyberfin.ui.theme import esc, status_tone
 
 
-def render(client: CyberFinUIClient) -> None:
+def _render_timeline_rail(timeline: List[Dict[str, Any]], filter_mode: str) -> str:
+    filtered = [
+        item for item in timeline
+        if filter_mode == "All"
+        or (filter_mode == "Cyber Only" and item.get("kind") == "CYBER")
+        or (filter_mode == "Financial Only" and item.get("kind") == "TXN")
+    ]
+    if not filtered:
+        return render_empty_state("No matching timeline events", "Switch the filter to All to inspect the full attack sequence.")
+
+    rows = []
+    shown = filtered[:28]
+    for idx, item in enumerate(shown):
+        prev_ts = shown[idx + 1].get("timestamp") if idx + 1 < len(shown) else None
+        delta = format_time_delta(prev_ts, item.get("timestamp"))
+        ts_lbl = format_dual_ts(item.get("timestamp"))
+        kind = item.get("kind")
+        if kind == "CYBER":
+            etype = str(item.get("event_type", ""))
+            is_crit = etype in {"RAT_SESSION_ACTIVE", "SIM_SWAP"}
+            is_warn = etype in {"VPN_TOR_LOGIN", "NEW_BENEFICIARY", "PASSWORD_RESET"} or bool(item.get("is_vpn_or_tor"))
+            dot_col = "#E5484D" if is_crit else ("#F5A524" if is_warn else "#71717A")
+            tag = render_status_pill("CYBER", "critical" if is_crit else ("warning" if is_warn else "neutral"))
+            headline = f"{format_event_type(etype)}"
+            sub = f"{item.get('city', '')}, {item.get('country', '')} · {item.get('ip_address', '')} · {item.get('device_id', '')}"
+            right = render_status_pill("VPN / Tor" if item.get("is_vpn_or_tor") else "Observed", "warning" if item.get("is_vpn_or_tor") else "neutral")
+        else:
+            amt = float(item.get("amount", 0.0))
+            dec = str(item.get("decision", "ALLOW")).upper()
+            dot_col = "#E5484D" if dec in {"BLOCK", "HOLD"} else ("#F5A524" if dec == "CHALLENGE" else "#30A46C")
+            tag = render_status_pill("FIN", "neutral")
+            direction = "Outbound" if item.get("direction") == "OUT" else "Inbound"
+            headline = f"{direction} {item.get('channel', '')} · {format_inr(amt)}"
+            sub = f"Counterparty: {item.get('counterparty', '')} · Ref {item.get('tx_id', '')}"
+            right = render_status_pill(format_status(dec), status_tone(dec))
+
+        delta_html = f'<div class="ob-mono" style="font-size:0.68rem;color:#71717A;margin-top:2px;">{esc(delta)}</div>' if delta else ""
+        rows.append(
+            '<div class="ob-timeline-row">'
+            f'<div><div class="ob-mono" style="font-size:0.72rem;color:#A1A1AA;">{esc(ts_lbl.split(" · ")[0])}</div>{delta_html}</div>'
+            f'<div style="display:flex;justify-content:center;padding-top:4px;"><span style="width:8px;height:8px;border-radius:50%;background:{dot_col};display:inline-block;"></span></div>'
+            f'<div style="min-width:0;"><div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">{tag}<span style="font-size:0.82rem;font-weight:500;color:#F4F4F5;">{esc(headline)}</span></div>'
+            f'<div class="ob-mono" style="font-size:0.72rem;color:#8A8A94;margin-top:3px;">{esc(sub)}</div></div>'
+            f'<div>{right}</div>'
+            '</div>'
+        )
+    return f'<div class="ob-panel" style="max-height:360px;overflow-y:auto;padding:8px 16px;">{"".join(rows)}</div>'
+
+
+def render(client: CyberFinUIClient, summary: Optional[Dict[str, Any]] = None) -> None:
+    summary = summary or client.get_dashboard_summary()
     st.markdown(
-        page_header(
-            "Entity 360 Investigation Workbench",
-            "Dynamic high-risk account triage, SHAP attribution waterfall, interleaved cyber-fin timeline, and FIU-IND STR export.",
+        render_top_command_bar(
+            "Entity 360",
+            "Unified subject dossier, decoupled SHAP attribution, forensic timeline, and FIU-IND STR filing.",
+            mode_label=client.mode_label,
+            model_version=str(summary.get("model_version", "")),
+            p95_latency_ms=float(summary.get("p95_latency_ms", 0.0)),
         ),
         unsafe_allow_html=True,
     )
 
     accounts = client.list_accounts(limit=1000)
     if not accounts:
-        st.info("No accounts found in database.")
+        st.markdown(render_empty_state("No accounts found", "Run scripts/bootstrap.py to populate the database."), unsafe_allow_html=True)
         return
 
     acc_ids = [a["account_id"] for a in accounts]
-    # Support deep-links from View 1 / View 2 before selectbox instantiation
-    pending = st.session_state.pop("pending_account", None)
-    if pending and pending in acc_ids:
-        st.session_state["e360_account_select"] = pending
-    elif "e360_account_select" not in st.session_state or st.session_state["e360_account_select"] not in acc_ids:
+    # Support deep-links cleanly before selectbox creation
+    desired = st.session_state.get("selected_account_id")
+    if desired in acc_ids:
+        st.session_state["e360_account_select"] = desired
+    elif st.session_state.get("e360_account_select") not in acc_ids:
         st.session_state["e360_account_select"] = acc_ids[0]
 
     label_map = {
-        a["account_id"]: f"{a['account_id']}  |  Risk {a['risk_score']:.1f}  |  {a['status']}  |  {a['holder_name']}"
+        a["account_id"]: f"{a['account_id']}  ·  Risk {a['risk_score']:.1f}  ·  {format_status(a['status'])}  ·  {a['holder_name']}"
         for a in accounts
     }
-    selected_id = st.selectbox(
-        "Select Account (Sorted by Risk Score Descending)",
-        acc_ids,
-        format_func=lambda aid: label_map.get(aid, aid),
-        key="e360_account_select",
-    )
+
+    # Unified Subject Command Header + Integrated Account Picker
+    pick_col, meta_col = st.columns([1.45, 2.55], gap="medium")
+    with pick_col:
+        selected_id = st.selectbox(
+            "Subject Account (sorted by risk)",
+            acc_ids,
+            format_func=lambda aid: label_map.get(aid, aid),
+            key="e360_account_select",
+        )
+        st.session_state["selected_account_id"] = selected_id
 
     data = client.get_entity_360(selected_id)
     if not data:
@@ -69,78 +141,54 @@ def render(client: CyberFinUIClient) -> None:
     latest_case = data.get("latest_case")
     brief = data.get("cached_ai_brief") or st.session_state.get(f"ai_brief_{selected_id}")
 
-    # Subject KYC & Suspect Registry strip
-    reg_badge = (
-        pill(f"I4C / REGISTRY HIT ({len(hits)})", "rose")
-        if hits
-        else pill("REGISTRY CLEAR", "emerald")
-    )
-    case_badge = (
-        pill(f"CASE: {latest_case['status']}", status_tone(latest_case["status"]))
-        if latest_case
-        else pill("NO CASE", "slate")
-    )
-    st.markdown(
-        '<div class="soc-card">'
-        '<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:14px;flex-wrap:wrap;">'
-        '<div>'
-        f'<span class="soc-mono" style="font-size:1.15rem;color:#F9FAFB;"><b>{esc(kyc["account_id"])}</b></span> '
-        f'<span style="color:#CBD5E1;font-size:0.98rem;margin-left:8px;">{esc(kyc["holder_name"])}</span><br/>'
-        f'<span style="color:#94A3B8;font-size:0.82rem;">'
-        f'KYC: <b>{esc(kyc["kyc_tier"])}</b> ({esc(kyc["onboarding_channel"])}) · '
-        f'City/PIN: <b>{esc(kyc["home_city"])} / {esc(kyc["home_pin_code"])}</b> · '
-        f'Age: <b>{int(kyc["account_age_days"])}d</b> · '
-        f'Declared Income: <b>{esc(format_inr(kyc["declared_monthly_income"]))}/mo</b>'
-        '</span></div>'
-        f'<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">'
-        f'{pill(kyc["status"], status_tone(kyc["status"]))} '
-        f'{pill(assessment["decision"], status_tone(assessment["decision"]))} '
-        f'{reg_badge} {case_badge}'
-        '</div></div></div>',
-        unsafe_allow_html=True,
-    )
+    reg_pill = render_status_pill(f"I4C Match ({len(hits)})", "critical", dot=True) if hits else render_status_pill("Registry Clear", "healthy")
+    case_pill = render_status_pill(f"Case: {format_status(latest_case['status'])}", status_tone(latest_case["status"])) if latest_case else render_status_pill("No Case", "neutral")
 
-    # 4-layer score fusion metrics
-    g1, g2, g3, g4, g5 = st.columns(5)
-    g1.metric("Final Risk Score", f"{float(assessment['final_risk_score']):.2f}")
-    g2.metric("Rule Score (L1)", f"{float(assessment['rule_score']):.1f}")
-    g3.metric("Graph Score (L2)", f"{float(assessment['graph_score']):.1f}")
-    g4.metric("GraphSAGE Prob (L2)", f"{float(assessment['gnn_probability']) * 100:.1f}%")
-    g5.metric("LightGBM Prob (L3)", f"{float(assessment['ml_probability']) * 100:.1f}%")
+    with meta_col:
+        st.markdown(
+            '<div class="ob-panel" style="padding:12px 16px;margin:2px 0 0 0;">'
+            '<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">'
+            '<div>'
+            f'<span class="ob-mono" style="font-size:1.05rem;font-weight:600;color:#F4F4F5;">{esc(kyc["account_id"])}</span>'
+            f'<span style="color:#A1A1AA;font-size:0.88rem;margin-left:10px;">{esc(kyc["holder_name"])}</span>'
+            '</div>'
+            f'<div style="display:flex;gap:6px;flex-wrap:wrap;">{render_status_pill(format_status(kyc["status"]), status_tone(kyc["status"]), dot=True)}{reg_pill}{case_pill}</div>'
+            '</div>'
+            f'<div class="ob-mono" style="font-size:0.74rem;color:#8A8A94;margin-top:6px;">'
+            f'{esc(format_kyc(kyc["kyc_tier"]))} ({esc(format_channel(kyc["onboarding_channel"]))}) · '
+            f'Age {int(kyc["account_age_days"])}d · {esc(kyc["home_city"])} {esc(kyc["home_pin_code"])} · '
+            f'Income {esc(format_inr(kyc["declared_monthly_income"]))}/mo'
+            '</div></div>',
+            unsafe_allow_html=True,
+        )
 
-    # Action bar (all download buttons remain strictly unnested and enabled for active & frozen accounts)
-    st.markdown('<p class="soc-label" style="margin-top:8px;">Analyst Response & Regulatory Filing Actions</p>', unsafe_allow_html=True)
-    a1, a2, a3, a4, a5, a6 = st.columns([1.15, 1.0, 1.15, 1.45, 1.35, 1.25])
+    # Single compact horizontal Action Toolbar (all download buttons strictly unnested & enabled on frozen accounts)
+    st.markdown('<div style="height:6px;"></div>', unsafe_allow_html=True)
+    pdf_bytes, bundle_bytes, str_ref = client.build_str_artifacts(data)
+    a1, a2, a3, a4, a5, a6 = st.columns([1.05, 1.0, 1.05, 1.15, 1.25, 1.0], gap="small")
     with a1:
         if kyc["status"] == "FROZEN":
-            if st.button("Unfreeze Account", key=f"unfreeze_btn_{selected_id}", use_container_width=True):
-                client.unfreeze_account(selected_id, reason="Unfrozen from Entity 360 Workbench")
-                st.success(f"Account {selected_id} unfrozen and logged to immutable audit trail.")
+            if st.button("Unfreeze", key=f"unfreeze_btn_{selected_id}", use_container_width=True):
+                client.unfreeze_account(selected_id, reason="Unfrozen from Entity 360")
                 st.rerun()
         else:
             if st.button("Freeze Account", key=f"freeze_btn_{selected_id}", type="primary", use_container_width=True):
-                client.freeze_account(selected_id, reason="Frozen from Entity 360 Workbench")
-                st.warning(f"Account {selected_id} frozen and open case escalated.")
+                client.freeze_account(selected_id, reason="Frozen from Entity 360")
                 st.rerun()
     with a2:
         if st.button("Confirm Mule", key=f"confirm_mule_btn_{selected_id}", use_container_width=True):
-            client.set_case_disposition(selected_id, "CONFIRMED_MULE", notes="Confirmed mule via Entity 360 Workbench.")
-            st.success(f"Marked {selected_id} as CONFIRMED_MULE.")
+            client.set_case_disposition(selected_id, "CONFIRMED_MULE", notes="Confirmed mule via Entity 360.")
             st.rerun()
     with a3:
-        if st.button("Mark False Positive", key=f"fp_btn_{selected_id}", use_container_width=True):
-            client.set_case_disposition(selected_id, "FALSE_POSITIVE", notes="Marked false positive via Entity 360 Workbench.")
-            st.info(f"Marked {selected_id} as FALSE_POSITIVE.")
+        if st.button("False Positive", key=f"fp_btn_{selected_id}", use_container_width=True):
+            client.set_case_disposition(selected_id, "FALSE_POSITIVE", notes="Cleared false positive via Entity 360.")
             st.rerun()
     with a4:
         if st.button("Generate AI Brief", key=f"ai_brief_btn_{selected_id}", use_container_width=True):
-            with st.spinner("Generating evidence-grounded investigation brief..."):
+            with st.spinner("Drafting grounded brief..."):
                 gen_brief = client.generate_ai_brief(selected_id)
             st.session_state[f"ai_brief_{selected_id}"] = gen_brief
             brief = gen_brief
-            st.success("Grounded investigation brief generated.")
-
-    pdf_bytes, bundle_bytes, str_ref = client.build_str_artifacts(data)
     with a5:
         st.download_button(
             "Download FIU-IND STR (PDF)",
@@ -154,7 +202,7 @@ def render(client: CyberFinUIClient) -> None:
         )
     with a6:
         st.download_button(
-            "Evidence Bundle (JSON)",
+            "Export JSON",
             data=bundle_bytes,
             file_name=f"cyberfin_evidence_{selected_id}.json",
             mime="application/json",
@@ -162,96 +210,131 @@ def render(client: CyberFinUIClient) -> None:
             use_container_width=True,
         )
 
-    st.markdown('<hr class="soc-divider"/>', unsafe_allow_html=True)
+    st.markdown('<hr class="ob-divider"/>', unsafe_allow_html=True)
 
-    # SHAP Waterfall + Layer Fusion Bar & Rules
-    left_s, right_s = st.columns([1.45, 1.0])
-    with left_s:
+    # Row 1: Risk Intelligence Grid
+    r1_l, r1_r = st.columns([1.0, 1.35], gap="medium")
+    with r1_l:
+        rules = assessment.get("triggered_rules", [])
+        rule_pills = "".join(
+            render_status_pill(format_rule_name(str(r.get("rule_id", ""))), status_tone(str(r.get("severity", "HIGH"))))
+            for r in rules[:6]
+        )
+        rules_block = f'<div style="display:flex;gap:5px;flex-wrap:wrap;margin-top:10px;">{rule_pills}</div>' if rule_pills else '<div style="font-size:0.76rem;color:#8A8A94;margin-top:8px;">No deterministic rules triggered on latest event.</div>'
+        st.markdown(
+            '<div class="ob-panel">'
+            '<div class="ob-eyebrow">4-Layer Score Fusion</div>'
+            f'{render_risk_arc_gauge(float(assessment["final_risk_score"]), format_status(str(assessment["decision"])).upper())}'
+            f'{layer_bar_row("Deterministic Rules (L1)", float(assessment["rule_score"]))}'
+            f'{layer_bar_row("Entity Graph Structure (L2)", float(assessment["graph_score"]))}'
+            f'{layer_bar_row("Inductive GraphSAGE (L2)", float(assessment["gnn_probability"]) * 100.0, suffix="%")}'
+            f'{layer_bar_row("Decoupled LightGBM (L3)", float(assessment["ml_probability"]) * 100.0, suffix="%")}'
+            f'{rules_block}'
+            '</div>',
+            unsafe_allow_html=True,
+        )
+        if rules or hits:
+            with st.expander(f"Evidence details ({len(rules)} rules · {len(hits)} registry hits)", expanded=False):
+                for r in rules:
+                    st.markdown(
+                        f'<div style="padding:5px 0;border-bottom:1px solid rgba(255,255,255,0.05);font-size:0.77rem;">'
+                        f'<span style="color:#F4F4F5;font-weight:500;">{esc(format_rule_name(str(r.get("rule_id", ""))))}</span> '
+                        f'<span class="ob-mono" style="color:#8A8A94;">({esc(r.get("weight", 0))} pts)</span><br/>'
+                        f'<span style="color:#A1A1AA;">{esc(r.get("evidence", ""))}</span></div>',
+                        unsafe_allow_html=True,
+                    )
+                for h in hits:
+                    st.markdown(
+                        f'<div style="padding:5px 0;font-size:0.77rem;color:#F87171;">'
+                        f'{esc(format_registry_source(str(h.get("source", ""))))} — '
+                        f'{esc(h.get("entity_type", ""))}: <span class="ob-mono">{esc(h.get("entity_value", ""))}</span></div>',
+                        unsafe_allow_html=True,
+                    )
+
+    with r1_r:
+        st.markdown('<div class="ob-panel" style="padding:12px 14px;">', unsafe_allow_html=True)
         st.plotly_chart(
             build_shap_waterfall(
                 assessment.get("shap_contributions", []),
                 base_value=float(assessment.get("shap_base_value", 0.0)),
             ),
             use_container_width=True,
+            config=PLOTLY_CONFIG,
         )
-    with right_s:
-        st.plotly_chart(build_score_fusion_chart(assessment), use_container_width=True)
+        st.caption(
+            f"Base log-odds: {float(assessment.get('shap_base_value', 0.0)):+.3f} · "
+            f"Scored by {assessment.get('model_version', 'unknown')} in {float(assessment.get('latency_ms', 0.0)):.1f} ms"
+        )
+        st.markdown("</div>", unsafe_allow_html=True)
 
-    rules = assessment.get("triggered_rules", [])
-    with st.expander(f"Triggered Deterministic Rules ({len(rules)}) & Suspect Registry Hits ({len(hits)})", expanded=bool(rules)):
-        if rules:
-            st.dataframe(
-                pd.DataFrame(
-                    [
-                        {
-                            "Rule ID": r.get("rule_id", ""),
-                            "Name": r.get("name", ""),
-                            "Severity": r.get("severity", ""),
-                            "Weight": r.get("weight", 0.0),
-                            "Evidence": r.get("evidence", ""),
-                        }
-                        for r in rules
-                    ]
-                ),
-                use_container_width=True,
-                hide_index=True,
-            )
-        else:
-            st.caption("No deterministic AML rules triggered on latest assessment.")
-        if hits:
-            st.markdown("**Suspect Registry / I4C Hits:**")
-            st.dataframe(pd.DataFrame(hits), use_container_width=True, hide_index=True)
+    # Row 2: Full-Width Interleaved Cyber-Financial Attack Timeline
+    tl_hdr, tl_flt = st.columns([2.6, 1.0])
+    with tl_hdr:
+        st.markdown(
+            render_section_header("Forensics", "Interleaved Cyber-Financial Attack Timeline", f"{len(timeline)} events"),
+            unsafe_allow_html=True,
+        )
+    with tl_flt:
+        tl_mode = st.selectbox(
+            "Timeline Filter",
+            ["All", "Cyber Only", "Financial Only"],
+            key=f"tl_mode_{selected_id}",
+            label_visibility="collapsed",
+        )
+    st.plotly_chart(
+        build_interleaved_timeline_chart(timeline),
+        use_container_width=True,
+        config=PLOTLY_CONFIG,
+    )
+    st.markdown(_render_timeline_rail(timeline, tl_mode), unsafe_allow_html=True)
 
-    # Interleaved Cyber-Financial Timeline
-    st.markdown("#### Interleaved Cyber-Financial Timeline")
-    st.plotly_chart(build_interleaved_timeline_chart(timeline), use_container_width=True)
-    if timeline:
-        t_rows = [
-            {
-                "Timestamp": format_dual_ts(item.get("timestamp")),
-                "Stream": item.get("kind", ""),
-                "Event / Channel": item.get("event_type") if item.get("kind") == "CYBER" else f"{item.get('direction', '')} {item.get('channel', '')}",
-                "Amount": format_inr(item["amount"]) if item.get("kind") == "TXN" else "—",
-                "Detail": item.get("summary", ""),
-                "Decision / Flag": item.get("decision") if item.get("kind") == "TXN" else ("VPN/TOR" if item.get("is_vpn_or_tor") else "OBSERVED"),
-            }
-            for item in timeline
-        ]
-        st.dataframe(pd.DataFrame(t_rows), use_container_width=True, hide_index=True, height=270)
+    st.markdown('<div style="height:8px;"></div>', unsafe_allow_html=True)
 
-    # 1-Hop Ego Network Preview + AI Investigation Brief panel
-    ego_col, ai_col = st.columns([1.15, 1.0])
+    # Row 3: Context & Narrative Grid
+    ego_col, ai_col = st.columns([1.0, 1.0], gap="medium")
     with ego_col:
-        st.markdown("#### 1-Hop Ego Network Preview")
+        ring_meta = f"{ring_info['ring_id']} · {format_detection_method(ring_info['detection_method'])}" if ring_info else "No linked cluster"
+        st.markdown(render_section_header("Topology", "1-Hop Ego Network", ring_meta), unsafe_allow_html=True)
         ego = client.get_subgraph(account_id=selected_id, hops=1)
         if ego.get("nodes"):
-            components.html(render_subgraph_html(ego, height_px=340), height=355, scrolling=False)
+            components.html(render_subgraph_html(ego, height_px=340, show_legend=True), height=350, scrolling=False)
         else:
-            st.info("No connected graph edges found for this account.")
-        if ring_info:
-            st.caption(
-                f"Linked Ring: {ring_info['ring_id']} ({ring_info['detection_method']}) · "
-                f"{len(ring_info['member_account_ids'])} members · Vol {format_inr(ring_info['total_volume'])}"
-            )
+            st.markdown(render_empty_state("No connected edges", "This entity has no linked transfers, devices, or IPs yet.", icon="share"), unsafe_allow_html=True)
 
     with ai_col:
-        st.markdown("#### AI Investigation Brief & STR Narrative")
-        with st.expander("View Grounded Investigation Brief", expanded=True):
-            if brief:
-                mode = brief.get("mode", "deterministic")
-                typ = brief.get("detected_typology", "Unknown")
+        st.markdown(render_section_header("Copilot", "AI Investigation Brief"), unsafe_allow_html=True)
+        if brief:
+            recs_html = "".join(
+                f'<li style="color:#E4E4E7;font-size:0.81rem;margin-bottom:4px;">{esc(r)}</li>'
+                for r in brief.get("recommended_actions", [])
+            )
+            mode_lbl = str(brief.get("mode", "grounded")).capitalize()
+            typ_lbl = format_typology(str(brief.get("detected_typology", "Unknown")))
+            st.markdown(
+                '<div class="ob-panel">'
+                f'<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px;">{render_status_pill(mode_lbl, "focus")}{render_status_pill(typ_lbl, "critical" if float(assessment["final_risk_score"]) >= 75 else "warning")}</div>'
+                '<div class="ob-eyebrow">Executive Summary</div>'
+                f'<p style="color:#F4F4F5;font-size:0.83rem;line-height:1.5;margin:0 0 10px 0;">{esc(brief.get("executive_summary", ""))}</p>'
+                '<div class="ob-eyebrow">Compromise Vector</div>'
+                f'<p style="color:#A1A1AA;font-size:0.80rem;line-height:1.45;margin:0 0 10px 0;">{esc(brief.get("compromise_or_recruitment_vector", ""))}</p>'
+                '<div class="ob-eyebrow">Recommended Actions</div>'
+                f'<ol style="margin:2px 0 10px 18px;padding:0;">{recs_html}</ol>'
+                '<div class="ob-eyebrow">Victim Protection</div>'
+                f'<p style="color:#A1A1AA;font-size:0.79rem;line-height:1.45;margin:0;">{esc(brief.get("victim_protection_guidance", ""))}</p>'
+                '</div>',
+                unsafe_allow_html=True,
+            )
+            with st.expander("FIU-IND GS1 STR Narrative", expanded=False):
                 st.markdown(
-                    f'{pill(f"MODE: {mode}", "cyan")} '
-                    f'{pill(typ, risk_tone(float(assessment["final_risk_score"])))}',
+                    f'<p style="color:#E4E4E7;font-size:0.82rem;line-height:1.55;margin:0;">{esc(brief.get("str_narrative", ""))}</p>',
                     unsafe_allow_html=True,
                 )
-                st.markdown(f"**Executive Summary**\n\n{brief.get('executive_summary', '')}")
-                st.markdown(f"**Vector:** {brief.get('compromise_or_recruitment_vector', '')}")
-                recs = brief.get("recommended_actions", [])
-                if recs:
-                    st.markdown("**Recommended Actions:**")
-                    for r in recs:
-                        st.markdown(f"- {r}")
-                st.markdown(f"**STR Narrative (GS1 Draft):**\n\n{brief.get('str_narrative', '')}")
-            else:
-                st.info("Click 'Generate AI Brief' above to create a grounded investigation brief (Gemini with deterministic fallback).")
+        else:
+            st.markdown(
+                render_empty_state(
+                    "Brief not generated yet",
+                    "Click 'Generate AI Brief' above to build an evidence-grounded dossier (uses Gemini when available, deterministic fallback otherwise).",
+                    icon="sparkles",
+                ),
+                unsafe_allow_html=True,
+            )

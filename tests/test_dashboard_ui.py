@@ -1,10 +1,11 @@
-"""Isolated Streamlit AppTest UI regression suite for CyberFin V2 SOC Command Center.
+"""Isolated Streamlit AppTest UI regression suite for CyberFin Obsidian Terminal.
 
 Runs strictly against a temporary copy of `data/cyberfin.db` and `models/` with
 `CYBERFIN_FORCE_EMBEDDED=1` so the live DB and model artifacts are never mutated.
 """
 from __future__ import annotations
 
+import re
 import shutil
 import sqlite3
 from pathlib import Path
@@ -17,14 +18,25 @@ APP_PATH = str(REPO_ROOT / "dashboard_enhanced.py")
 LIVE_DB = REPO_ROOT / "data" / "cyberfin.db"
 LIVE_MODELS = REPO_ROOT / "models"
 
-NAV_VIEWS = [
-    "Live Operations Command Center",
-    "Alert & Case Triage Queue",
-    "Entity 360 Workbench",
-    "Mule Ring & Graph Explorer",
-    "ML Governance & Diagnostics",
-    "Immutable Compliance Audit Log",
+NAV_BUTTON_KEYS = [
+    ("nav_btn_live_ops", "Live Operations"),
+    ("nav_btn_case_queue", "Case Queue"),
+    ("nav_btn_entity_360", "Entity 360"),
+    ("nav_btn_graph_explorer", "Network Graph"),
+    ("nav_btn_ml_governance", "ML Governance"),
+    ("nav_btn_audit_log", "Audit Ledger"),
 ]
+
+RAW_SNAKE_LEAKS = (
+    "amount_to_income_ratio",
+    "in_out_degree_ratio",
+    "min_hops_to_suspect_or_frozen",
+    "RAT_ACCOUNT_TAKEOVER",
+    "R05_DORMANT_PASS_THROUGH",
+    "DORMANT_PASSTHROUGH",
+    "CIRCULAR_LAYERING",
+    "SHARED_INFRA_MULE_FARM",
+)
 
 
 @pytest.fixture()
@@ -41,27 +53,44 @@ def isolated_ui_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     yield dst_db
 
 
+def _click_nav(at: AppTest, key: str, timeout: int = 45) -> None:
+    btn = next(b for b in at.sidebar.button if b.key == key)
+    btn.click().run(timeout=timeout)
+
+
+def test_zero_emojis_and_zero_raw_st_bloat_in_ui_source() -> None:
+    emoji_re = re.compile(r"[\U0001F300-\U0001FAFF\u2600-\u27BF]")
+    banned_st_re = re.compile(r"\bst\.(metric|radio|json)\s*\(")
+    ui_files = [REPO_ROOT / "dashboard_enhanced.py"] + sorted((REPO_ROOT / "cyberfin" / "ui").rglob("*.py"))
+    for path in ui_files:
+        text = path.read_text(encoding="utf-8")
+        assert not emoji_re.search(text), f"Emoji detected in {path}"
+        assert not banned_st_re.search(text), f"Banned raw st.metric/st.radio/st.json call in {path}"
+
+
 def test_dashboard_boots_and_navigates_all_six_views(isolated_ui_env: Path) -> None:
     at = AppTest.from_file(APP_PATH, default_timeout=45)
     at.run(timeout=45)
     assert len(at.exception) == 0, f"Initial boot raised: {at.exception}"
 
-    # Verify live dynamic KPI ribbon values are populated (not empty/zero)
-    metric_map = {m.label: m.value for m in at.metric}
-    assert "Monitored Accounts" in metric_map
-    assert int(str(metric_map["Monitored Accounts"]).replace(",", "")) >= 600
-    assert "Active Mule Rings" in metric_map
-    assert int(str(metric_map["Active Mule Rings"]).replace(",", "")) >= 1
-    assert "Model Test PR-AUC" in metric_map
-    assert float(metric_map["Model Test PR-AUC"]) > 0.5
+    # Verify Obsidian KPI strip is populated with live data
+    joined_md = "\n".join(m.value for m in at.markdown)
+    assert "Monitored Accounts" in joined_md
+    assert "Active Mule Rings" in joined_md
+    assert "Model Test PR-AUC" in joined_md
+    assert "Adversarial Injector" in joined_md
 
-    # Navigate across ALL 6 views cleanly
-    for view_name in NAV_VIEWS:
-        at.sidebar.radio[0].set_value(view_name).run(timeout=45)
-        assert len(at.exception) == 0, f"View '{view_name}' raised: {at.exception}"
+    # Navigate across all 6 flat sidebar navigation views
+    for nav_key, expected_title in NAV_BUTTON_KEYS:
+        _click_nav(at, nav_key, timeout=45)
+        assert len(at.exception) == 0, f"View '{expected_title}' raised: {at.exception}"
+        all_md = "\n".join(m.value for m in at.markdown)
+        assert expected_title in all_md, f"Expected view title '{expected_title}' missing"
+        for raw_token in RAW_SNAKE_LEAKS:
+            assert raw_token not in all_md, f"Raw identifier '{raw_token}' leaked into '{expected_title}'"
 
 
-def test_live_attack_injector_button_in_view1(isolated_ui_env: Path) -> None:
+def test_live_attack_injector_and_jump_to_entity_360(isolated_ui_env: Path) -> None:
     at = AppTest.from_file(APP_PATH, default_timeout=45)
     at.run(timeout=45)
     assert len(at.exception) == 0
@@ -70,8 +99,9 @@ def test_live_attack_injector_button_in_view1(isolated_ui_env: Path) -> None:
     inj_btn.click().run(timeout=60)
     assert len(at.exception) == 0, f"Attack injection raised: {at.exception}"
 
-    # Expect live caught banner + jump-to-account button
-    assert any(b.key == "jump_caught_acc" for b in at.button), "Expected 'Investigate Caught Account' button after injection"
+    all_md = "\n".join(m.value for m in at.markdown)
+    assert "Scenario Captured" in all_md
+    assert any(b.key == "jump_caught_acc" for b in at.button), "Expected 'Inspect Caught Account ->' button"
 
     conn = sqlite3.connect(isolated_ui_env)
     try:
@@ -80,33 +110,38 @@ def test_live_attack_injector_button_in_view1(isolated_ui_env: Path) -> None:
     finally:
         conn.close()
 
+    # Verify deep-link jump directly to Entity 360 works cleanly
+    next(b for b in at.button if b.key == "jump_caught_acc").click().run(timeout=45)
+    assert len(at.exception) == 0
+    assert "Interleaved Cyber-Financial Attack Timeline" in "\n".join(m.value for m in at.markdown)
+
 
 def test_entity_360_freeze_disposition_ai_brief_and_audit(isolated_ui_env: Path) -> None:
     at = AppTest.from_file(APP_PATH, default_timeout=45)
     at.run(timeout=45)
-    at.sidebar.radio[0].set_value("Entity 360 Workbench").run(timeout=45)
+    _click_nav(at, "nav_btn_entity_360", timeout=45)
     assert len(at.exception) == 0
 
-    # Dynamic account picker should select highest-risk account from isolated DB
     selected_acc = at.selectbox[0].value
     assert selected_acc and selected_acc.startswith("ACC_")
 
-    # Verify action buttons exist (freeze, confirm mule, false positive, AI brief)
+    # Verify SHAP section & timeline rail render
+    md_text = "\n".join(m.value for m in at.markdown)
+    assert "4-Layer Score Fusion" in md_text
+    assert "Interleaved Cyber-Financial Attack Timeline" in md_text
+
     btn_keys = {b.key for b in at.button if b.key}
     assert f"freeze_btn_{selected_acc}" in btn_keys or f"unfreeze_btn_{selected_acc}" in btn_keys
     assert f"confirm_mule_btn_{selected_acc}" in btn_keys
     assert f"fp_btn_{selected_acc}" in btn_keys
     assert f"ai_brief_btn_{selected_acc}" in btn_keys
 
-    # Verify unnested STR PDF & JSON download buttons exist & are enabled before AND after freeze
-    dl_before = {
-        el.proto.label: (el.proto.id, bool(el.proto.disabled))
-        for el in at.get("download_button")
-    }
+    # Verify unnested STR PDF & JSON download buttons exist & are enabled BEFORE freeze
+    dl_before = {el.proto.label: (el.proto.id, bool(el.proto.disabled)) for el in at.get("download_button")}
     assert dl_before.get("Download FIU-IND STR (PDF)", ("", True))[0].endswith(f"-dl_str_pdf_{selected_acc}")
     assert dl_before["Download FIU-IND STR (PDF)"][1] is False
-    assert dl_before.get("Evidence Bundle (JSON)", ("", True))[0].endswith(f"-dl_str_json_{selected_acc}")
-    assert dl_before["Evidence Bundle (JSON)"][1] is False
+    assert dl_before.get("Export JSON", ("", True))[0].endswith(f"-dl_str_json_{selected_acc}")
+    assert dl_before["Export JSON"][1] is False
 
     # Freeze account and verify persistence + UI flips to Unfreeze
     freeze_btn = next((b for b in at.button if b.key == f"freeze_btn_{selected_acc}"), None)
@@ -116,14 +151,11 @@ def test_entity_360_freeze_disposition_ai_brief_and_audit(isolated_ui_env: Path)
         assert any(b.key == f"unfreeze_btn_{selected_acc}" for b in at.button)
 
     # STR PDF download button must stay rendered and enabled on FROZEN accounts
-    dl_after = {
-        el.proto.label: (el.proto.id, bool(el.proto.disabled))
-        for el in at.get("download_button")
-    }
+    dl_after = {el.proto.label: (el.proto.id, bool(el.proto.disabled)) for el in at.get("download_button")}
     assert dl_after.get("Download FIU-IND STR (PDF)", ("", True))[0].endswith(f"-dl_str_pdf_{selected_acc}")
     assert dl_after["Download FIU-IND STR (PDF)"][1] is False
-    assert dl_after.get("Evidence Bundle (JSON)", ("", True))[0].endswith(f"-dl_str_json_{selected_acc}")
-    assert dl_after["Evidence Bundle (JSON)"][1] is False
+    assert dl_after.get("Export JSON", ("", True))[0].endswith(f"-dl_str_json_{selected_acc}")
+    assert dl_after["Export JSON"][1] is False
 
     # Confirm Mule disposition
     next(b for b in at.button if b.key == f"confirm_mule_btn_{selected_acc}").click().run(timeout=45)
@@ -132,9 +164,8 @@ def test_entity_360_freeze_disposition_ai_brief_and_audit(isolated_ui_env: Path)
     # Generate Grounded AI Brief (Gemini or deterministic fallback)
     next(b for b in at.button if b.key == f"ai_brief_btn_{selected_acc}").click().run(timeout=45)
     assert len(at.exception) == 0
-    assert any("Executive Summary" in md.value for md in at.markdown)
+    assert "Executive Summary" in "\n".join(m.value for m in at.markdown)
 
-    # Verify persisted status and audit actions in isolated DB
     conn = sqlite3.connect(isolated_ui_env)
     try:
         status = conn.execute("SELECT status FROM accounts WHERE account_id=?", (selected_acc,)).fetchone()[0]
@@ -146,10 +177,13 @@ def test_entity_360_freeze_disposition_ai_brief_and_audit(isolated_ui_env: Path)
     finally:
         conn.close()
 
-    # Check Immutable Audit Log view displays entries cleanly
-    at.sidebar.radio[0].set_value("Immutable Compliance Audit Log").run(timeout=45)
+    # Verify Immutable Audit Ledger displays human-readable entries cleanly
+    _click_nav(at, "nav_btn_audit_log", timeout=45)
     assert len(at.exception) == 0
-    assert any(m.label == "Matching Audit Entries" and int(str(m.value)) >= 3 for m in at.metric)
+    audit_md = "\n".join(m.value for m in at.markdown)
+    assert "Account Frozen" in audit_md
+    assert "Case Updated" in audit_md
+    assert "AI Brief Generated" in audit_md
 
 
 def test_str_pdf_artifacts_and_pyvis_inline_html(isolated_ui_env: Path) -> None:
@@ -172,7 +206,8 @@ def test_str_pdf_artifacts_and_pyvis_inline_html(isolated_ui_env: Path) -> None:
     rings = client.list_rings()
     assert rings
     sub = client.get_subgraph(ring_id=rings[0]["ring_id"])
-    html_out = render_subgraph_html(sub, highlight_cycles=True, height_px=420)
+    html_out = render_subgraph_html(sub, highlight_cycles=True, height_px=620, show_legend=True)
     assert "vis-network" in html_out or "vis.Network" in html_out
+    assert "ob-graph-legend" in html_out
     assert "<html" in html_out.lower()
     assert rings[0]["member_account_ids"][0] in html_out

@@ -1,4 +1,4 @@
-"""CyberFin V2 Dark SOC Command Center — Thin Streamlit Entrypoint.
+"""CyberFin V2 — Obsidian Intelligence Terminal (Thin Streamlit Shell).
 
 Launch with:
     streamlit run dashboard_enhanced.py
@@ -13,7 +13,7 @@ from dotenv import load_dotenv
 load_dotenv()
 
 from cyberfin.ui.data_client import CyberFinUIClient
-from cyberfin.ui.theme import SOC_CSS, esc, pill
+from cyberfin.ui.theme import OBSIDIAN_CSS, build_sidebar_nav_css, esc, svg_icon
 from cyberfin.ui.views import (
     audit_log,
     case_queue,
@@ -24,21 +24,21 @@ from cyberfin.ui.views import (
 )
 
 st.set_page_config(
-    page_title="CyberFin V2 — SOC Command Center",
-    page_icon="🛡️",
+    page_title="CyberFin — Financial Crime Terminal",
     layout="wide",
     initial_sidebar_state="expanded",
 )
-st.markdown(SOC_CSS, unsafe_allow_html=True)
+st.markdown(OBSIDIAN_CSS, unsafe_allow_html=True)
 
-NAV_ITEMS = (
-    "Live Operations Command Center",
-    "Alert & Case Triage Queue",
-    "Entity 360 Workbench",
-    "Mule Ring & Graph Explorer",
-    "ML Governance & Diagnostics",
-    "Immutable Compliance Audit Log",
+NAV_SPECS = (
+    ("nav_btn_live_ops", "Live Operations"),
+    ("nav_btn_case_queue", "Case Queue"),
+    ("nav_btn_entity_360", "Entity 360"),
+    ("nav_btn_graph_explorer", "Network Graph"),
+    ("nav_btn_ml_governance", "ML Governance"),
+    ("nav_btn_audit_log", "Audit Ledger"),
 )
+NAV_LABELS = tuple(label for _, label in NAV_SPECS)
 
 
 @st.cache_resource
@@ -59,62 +59,98 @@ def main() -> None:
         os.getenv("CYBERFIN_FORCE_EMBEDDED", "") == "1",
     )
 
-    # Apply programmatic navigation jumps BEFORE instantiating the radio widget
+    # Apply programmatic navigation jumps before rendering nav buttons
     pending_nav = st.session_state.pop("pending_nav", None)
-    if pending_nav in NAV_ITEMS:
-        st.session_state["soc_nav_radio"] = pending_nav
-    elif "soc_nav_radio" not in st.session_state:
-        st.session_state["soc_nav_radio"] = NAV_ITEMS[0]
+    if pending_nav in NAV_LABELS:
+        st.session_state["active_view"] = pending_nav
+    elif st.session_state.get("active_view") not in NAV_LABELS:
+        st.session_state["active_view"] = NAV_LABELS[0]
+
+    pending_acc = st.session_state.pop("pending_account", None)
+    if pending_acc:
+        st.session_state["selected_account_id"] = pending_acc
+
+    active_view = st.session_state["active_view"]
+    active_key = next(k for k, lbl in NAV_SPECS if lbl == active_view)
 
     summary = client.get_dashboard_summary()
-    mode_tone = "emerald" if client.mode_label == "API CONNECTED" else "cyan"
+    open_crit_count = sum(
+        1
+        for c in client.list_cases_enriched(
+            priorities=["CRITICAL"],
+            statuses=["OPEN", "IN_REVIEW", "ESCALATED"],
+        )
+    )
+    st.markdown(build_sidebar_nav_css(open_crit_count, active_key), unsafe_allow_html=True)
 
     with st.sidebar:
         st.markdown(
-            '<div style="padding:4px 0 12px 0;border-bottom:1px solid #1F2937;margin-bottom:14px;">'
-            '<p style="font-size:1.22rem;font-weight:700;color:#F9FAFB;margin:0;letter-spacing:-0.02em;">CYBERFIN V2</p>'
-            '<p style="font-size:0.74rem;color:#94A3B8;margin:2px 0 8px 0;text-transform:uppercase;letter-spacing:0.06em;">AML &amp; Money Mule SOC</p>'
-            f'{pill(client.mode_label, mode_tone)}'
-            '</div>',
-            unsafe_allow_html=True,
-        )
-
-        selected_view = st.radio(
-            "Navigation",
-            list(NAV_ITEMS),
-            key="soc_nav_radio",
-            label_visibility="collapsed",
-        )
-
-        st.markdown('<hr class="soc-divider"/>', unsafe_allow_html=True)
-        st.markdown(
-            '<div class="soc-card" style="padding:12px;">'
-            '<p class="soc-label">Live Engine Telemetry</p>'
-            f'<div class="soc-mono" style="color:#E5E7EB;font-size:0.76rem;line-height:1.7;">'
-            f'Model: <span style="color:#22D3EE;">{esc(summary.get("model_version", "unknown"))}</span><br/>'
-            f'p95 Lat: <span style="color:#34D399;">{float(summary.get("p95_latency_ms", 0.0)):.1f} ms</span><br/>'
-            f'Open Cases: <span style="color:#FB7185;">{int(summary.get("open_cases", 0))}</span><br/>'
-            f'Critical (&gt;=70): <span style="color:#FBBF24;">{int(summary.get("critical_alerts", 0))}</span>'
+            '<div style="display:flex;align-items:center;gap:9px;padding:2px 4px 16px 4px;'
+            'border-bottom:1px solid rgba(255,255,255,0.08);margin-bottom:12px;">'
+            f'{svg_icon("brand", size=18, color="#F4F4F5", stroke_width=1.8)}'
+            '<div style="line-height:1.15;">'
+            '<div style="font-size:0.88rem;font-weight:600;letter-spacing:0.06em;color:#F4F4F5;">CYBERFIN</div>'
+            '<div class="ob-mono" style="font-size:0.625rem;letter-spacing:0.08em;color:#8A8A94;">V2.1 AML</div>'
             '</div></div>',
             unsafe_allow_html=True,
         )
 
-        if st.button("Refresh Data", key="sidebar_refresh_btn", use_container_width=True):
+        st.markdown(
+            '<div style="font-size:0.625rem;font-weight:600;letter-spacing:0.09em;text-transform:uppercase;'
+            'color:#71717A;padding:0 6px 6px 6px;">Workspace</div>',
+            unsafe_allow_html=True,
+        )
+
+        for key, label in NAV_SPECS:
+            if st.button(
+                label,
+                key=key,
+                type="primary" if label == active_view else "secondary",
+                use_container_width=True,
+            ):
+                st.session_state["active_view"] = label
+                st.rerun()
+
+        # Compact Engine Telemetry Footer
+        is_api = "API" in client.mode_label.upper()
+        mode_short = "API" if is_api else "EMBEDDED"
+        dot_color = "#30A46C" if is_api else "#A1A1AA"
+        model_ver = str(summary.get("model_version", "unknown"))
+        p95_val = float(summary.get("p95_latency_ms", 0.0))
+
+        st.markdown('<div style="height:28px;"></div>', unsafe_allow_html=True)
+        st.markdown(
+            '<div style="background:#111114;border:1px solid rgba(255,255,255,0.08);border-radius:8px;'
+            'padding:11px 12px;margin-bottom:8px;">'
+            '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">'
+            '<span style="font-size:0.625rem;font-weight:600;letter-spacing:0.08em;text-transform:uppercase;color:#71717A;">Engine</span>'
+            f'<span class="ob-mono" style="display:inline-flex;align-items:center;gap:5px;font-size:0.68rem;color:#E4E4E7;">'
+            f'<span style="width:6px;height:6px;border-radius:50%;background:{dot_color};display:inline-block;"></span>{esc(mode_short)}</span>'
+            '</div>'
+            '<div class="ob-mono" style="font-size:0.70rem;color:#A1A1AA;line-height:1.75;">'
+            f'<div style="display:flex;justify-content:space-between;gap:8px;"><span>Model</span><span style="color:#E4E4E7;overflow:hidden;text-overflow:ellipsis;">{esc(model_ver[-14:] if len(model_ver) > 14 else model_ver)}</span></div>'
+            f'<div style="display:flex;justify-content:space-between;"><span>p95 Lat</span><span style="color:#F4F4F5;">{p95_val:.1f} ms</span></div>'
+            f'<div style="display:flex;justify-content:space-between;"><span>Critical</span><span style="color:#F87171;">{open_crit_count}</span></div>'
+            '</div></div>',
+            unsafe_allow_html=True,
+        )
+
+        if st.button("Sync", key="sidebar_sync_btn", use_container_width=True):
             client.check_connection()
             st.rerun()
 
-    if selected_view == NAV_ITEMS[0]:
-        live_ops.render(client)
-    elif selected_view == NAV_ITEMS[1]:
-        case_queue.render(client)
-    elif selected_view == NAV_ITEMS[2]:
-        entity_360.render(client)
-    elif selected_view == NAV_ITEMS[3]:
-        graph_explorer.render(client)
-    elif selected_view == NAV_ITEMS[4]:
-        ml_governance.render(client)
-    elif selected_view == NAV_ITEMS[5]:
-        audit_log.render(client)
+    if active_view == NAV_LABELS[0]:
+        live_ops.render(client, summary)
+    elif active_view == NAV_LABELS[1]:
+        case_queue.render(client, summary)
+    elif active_view == NAV_LABELS[2]:
+        entity_360.render(client, summary)
+    elif active_view == NAV_LABELS[3]:
+        graph_explorer.render(client, summary)
+    elif active_view == NAV_LABELS[4]:
+        ml_governance.render(client, summary)
+    elif active_view == NAV_LABELS[5]:
+        audit_log.render(client, summary)
 
 
 if __name__ == "__main__":
