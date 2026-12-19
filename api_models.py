@@ -7,6 +7,6 @@ class FreezeAccountRequest(BaseModel):
 
 
 class TransactionRequest(BaseModel):
-    from_account: str
-    to_account: str
-    amount: float
+    from_account: str = Field(..., min_length=1)
+    to_account: str = Field(..., min_length=1)
+    amount: float = Field(..., gt=0)

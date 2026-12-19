@@ -1,10 +1,6 @@
-"""
-Quick test to verify Live Graph functionality
-"""
+"""Quick smoke test to verify Live Graph functionality."""
 import sys
-if sys.platform == 'win32':
-    import io
-    sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8', errors='replace')
+from pathlib import Path
 
 print("=" * 60)
 print("LIVE GRAPH FUNCTIONALITY TEST")
@@ -55,10 +51,12 @@ try:
         ring = rings[0]
         subgraph = nx.Graph()
         
-        # Add edges
-        for acc in ring['accounts'][:10]:
-            for ben in ring['shared_beneficiaries'][:5]:
-                subgraph.add_edge(acc, ben)
+        # Add real observed edges between ring accounts and shared beneficiaries
+        allowed_accs = set(ring['accounts'][:10])
+        allowed_bens = set(ring['shared_beneficiaries'][:5])
+        ring_txns = txn_df[txn_df['account_id'].isin(allowed_accs) & txn_df['beneficiary'].isin(allowed_bens)]
+        for row in ring_txns.itertuples(index=False):
+            subgraph.add_edge(row.account_id, row.beneficiary)
         
         print(f"   ✅ Subgraph created: {len(subgraph.nodes())} nodes, {len(subgraph.edges())} edges")
         
@@ -130,7 +128,7 @@ try:
             ring['ring_id'], 
             ring['size'], 
             beneficiaries_str, 
-            85
+            ring.get('ring_risk_score', 0)
         )
         print(f"   ✅ AI explanation generated ({len(explanation)} chars)")
         print(f"   Preview: {explanation[:100]}...")

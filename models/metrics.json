@@ -1,0 +1,596 @@
+{
+  "model_version": "cyberfin-v2.1-20261219052552",
+  "trained_at": "2026-12-19T05:25:52.661121+00:00",
+  "feature_columns": [
+    "inflow_1h",
+    "outflow_1h",
+    "tx_count_1h",
+    "tx_count_24h",
+    "pass_through_ratio_1h",
+    "fan_in_24h",
+    "fan_out_24h",
+    "amount_to_income_ratio",
+    "near_threshold_50k_count_24h",
+    "dormancy_break_flag",
+    "impossible_travel_kmh",
+    "rat_active_30m",
+    "vpn_tor_active_30m",
+    "rooted_or_emulator_flag",
+    "mins_since_new_beneficiary",
+    "failed_logins_1h",
+    "accounts_sharing_device",
+    "accounts_sharing_ip_24h",
+    "hotspot_pin_risk",
+    "suspect_registry_hit_flag",
+    "account_age_days",
+    "is_full_kyc",
+    "pagerank",
+    "betweenness_centrality",
+    "in_out_degree_ratio",
+    "shared_device_cluster_size",
+    "min_hops_to_suspect_or_frozen",
+    "cycle_participation_flag"
+  ],
+  "gnn_feature_columns": [
+    "inflow_1h",
+    "outflow_1h",
+    "tx_count_1h",
+    "tx_count_24h",
+    "pass_through_ratio_1h",
+    "fan_in_24h",
+    "fan_out_24h",
+    "amount_to_income_ratio",
+    "near_threshold_50k_count_24h",
+    "dormancy_break_flag",
+    "impossible_travel_kmh",
+    "rat_active_30m",
+    "vpn_tor_active_30m",
+    "rooted_or_emulator_flag",
+    "mins_since_new_beneficiary",
+    "failed_logins_1h",
+    "accounts_sharing_device",
+    "accounts_sharing_ip_24h",
+    "hotspot_pin_risk",
+    "suspect_registry_hit_flag",
+    "account_age_days",
+    "is_full_kyc",
+    "pagerank",
+    "betweenness_centrality",
+    "in_out_degree_ratio",
+    "shared_device_cluster_size",
+    "min_hops_to_suspect_or_frozen",
+    "cycle_participation_flag"
+  ],
+  "split_boundaries": {
+    "train_start": "2026-11-01 05:05:00",
+    "train_end": "2026-12-04 23:00:00",
+    "val_end": "2026-12-11 23:01:00",
+    "test_end": "2026-12-19 04:50:00"
+  },
+  "split_counts": {
+    "train_total": 7064,
+    "train_positives": 370,
+    "val_total": 1514,
+    "val_positives": 129,
+    "test_total": 1513,
+    "test_positives": 105,
+    "test_hard_negatives": 759
+  },
+  "decision_threshold": 0.2958,
+  "roc_auc": 0.9993,
+  "pr_auc": 0.9925,
+  "f1": 0.849,
+  "precision_at_top5pct": 1.0,
+  "recall_at_1pct_fpr": 0.981,
+  "confusion_matrix": [
+    [
+      1372,
+      36
+    ],
+    [
+      1,
+      104
+    ]
+  ],
+  "gnn_standalone_pr_auc": 1.0,
+  "gnn_standalone_roc_auc": 1.0,
+  "rule_only_hard_negative_fpr": 0.0184,
+  "rule_only_hard_negative_fpr_at50": 0.0,
+  "hybrid_hard_negative_fpr": 0.0132,
+  "unseen_account_test_count": 1449,
+  "unseen_account_test_positives": 41,
+  "unseen_account_roc_auc": 0.9996,
+  "unseen_account_pr_auc": 0.9883,
+  "detected_rings_count": 5,
+  "detected_cycles_count": 3,
+  "global_feature_importance": {
+    "account_age_days": 2450.0,
+    "in_out_degree_ratio": 965.0,
+    "hotspot_pin_risk": 808.0,
+    "outflow_1h": 689.0,
+    "amount_to_income_ratio": 681.0,
+    "pagerank": 555.0,
+    "betweenness_centrality": 544.0,
+    "min_hops_to_suspect_or_frozen": 364.0,
+    "shared_device_cluster_size": 197.0,
+    "is_full_kyc": 130.0,
+    "fan_in_24h": 86.0,
+    "near_threshold_50k_count_24h": 84.0,
+    "tx_count_1h": 64.0,
+    "mins_since_new_beneficiary": 61.0,
+    "cycle_participation_flag": 59.0,
+    "fan_out_24h": 25.0,
+    "tx_count_24h": 14.0,
+    "inflow_1h": 12.0,
+    "pass_through_ratio_1h": 6.0,
+    "rooted_or_emulator_flag": 3.0,
+    "impossible_travel_kmh": 2.0,
+    "vpn_tor_active_30m": 1.0,
+    "dormancy_break_flag": 0.0,
+    "rat_active_30m": 0.0,
+    "failed_logins_1h": 0.0,
+    "accounts_sharing_device": 0.0,
+    "accounts_sharing_ip_24h": 0.0,
+    "suspect_registry_hit_flag": 0.0
+  },
+  "roc_curve": [
+    [
+      0.0,
+      0.0
+    ],
+    [
+      0.0,
+      0.85714
+    ],
+    [
+      0.0,
+      0.91429
+    ],
+    [
+      0.00071,
+      0.91429
+    ],
+    [
+      0.00071,
+      0.94286
+    ],
+    [
+      0.00213,
+      0.94286
+    ],
+    [
+      0.00213,
+      0.95238
+    ],
+    [
+      0.00426,
+      0.95238
+    ],
+    [
+      0.00426,
+      0.9619
+    ],
+    [
+      0.00497,
+      0.9619
+    ],
+    [
+      0.00497,
+      0.97143
+    ],
+    [
+      0.00852,
+      0.97143
+    ],
+    [
+      0.00852,
+      0.98095
+    ],
+    [
+      0.01705,
+      0.98095
+    ],
+    [
+      0.01705,
+      0.99048
+    ],
+    [
+      0.0348,
+      0.99048
+    ],
+    [
+      0.0348,
+      1.0
+    ],
+    [
+      0.07528,
+      1.0
+    ],
+    [
+      0.0767,
+      1.0
+    ],
+    [
+      0.08949,
+      1.0
+    ],
+    [
+      0.09233,
+      1.0
+    ],
+    [
+      0.14276,
+      1.0
+    ],
+    [
+      0.14418,
+      1.0
+    ],
+    [
+      0.14773,
+      1.0
+    ],
+    [
+      0.14915,
+      1.0
+    ],
+    [
+      0.29261,
+      1.0
+    ],
+    [
+      0.29403,
+      1.0
+    ],
+    [
+      0.32599,
+      1.0
+    ],
+    [
+      0.32741,
+      1.0
+    ],
+    [
+      0.41193,
+      1.0
+    ],
+    [
+      0.41335,
+      1.0
+    ],
+    [
+      0.44957,
+      1.0
+    ],
+    [
+      1.0,
+      1.0
+    ]
+  ],
+  "pr_curve": [
+    [
+      1.0,
+      0.0694
+    ],
+    [
+      1.0,
+      0.14364
+    ],
+    [
+      1.0,
+      0.14523
+    ],
+    [
+      1.0,
+      0.14685
+    ],
+    [
+      1.0,
+      0.14851
+    ],
+    [
+      1.0,
+      0.15021
+    ],
+    [
+      1.0,
+      0.15195
+    ],
+    [
+      1.0,
+      0.15396
+    ],
+    [
+      1.0,
+      0.15602
+    ],
+    [
+      1.0,
+      0.15789
+    ],
+    [
+      1.0,
+      0.15982
+    ],
+    [
+      1.0,
+      0.16179
+    ],
+    [
+      1.0,
+      0.16381
+    ],
+    [
+      1.0,
+      0.16588
+    ],
+    [
+      1.0,
+      0.168
+    ],
+    [
+      1.0,
+      0.17018
+    ],
+    [
+      1.0,
+      0.1727
+    ],
+    [
+      1.0,
+      0.175
+    ],
+    [
+      1.0,
+      0.17736
+    ],
+    [
+      1.0,
+      0.17979
+    ],
+    [
+      1.0,
+      0.18229
+    ],
+    [
+      1.0,
+      0.18486
+    ],
+    [
+      1.0,
+      0.18784
+    ],
+    [
+      1.0,
+      0.19056
+    ],
+    [
+      1.0,
+      0.19373
+    ],
+    [
+      1.0,
+      0.19663
+    ],
+    [
+      1.0,
+      0.19962
+    ],
+    [
+      1.0,
+      0.20309
+    ],
+    [
+      1.0,
+      0.20629
+    ],
+    [
+      1.0,
+      0.20958
+    ],
+    [
+      1.0,
+      0.21298
+    ],
+    [
+      1.0,
+      0.21649
+    ],
+    [
+      1.0,
+      0.22059
+    ],
+    [
+      1.0,
+      0.22436
+    ],
+    [
+      1.0,
+      0.22826
+    ],
+    [
+      1.0,
+      0.2323
+    ],
+    [
+      1.0,
+      0.23649
+    ],
+    [
+      1.0,
+      0.24083
+    ],
+    [
+      1.0,
+      0.24533
+    ],
+    [
+      1.0,
+      0.25
+    ],
+    [
+      1.0,
+      0.25547
+    ],
+    [
+      1.0,
+      0.26055
+    ],
+    [
+      1.0,
+      0.26582
+    ],
+    [
+      1.0,
+      0.27132
+    ],
+    [
+      1.0,
+      0.27704
+    ],
+    [
+      1.0,
+      0.28302
+    ],
+    [
+      1.0,
+      0.28926
+    ],
+    [
+      1.0,
+      0.29577
+    ],
+    [
+      1.0,
+      0.30347
+    ],
+    [
+      1.0,
+      0.31065
+    ],
+    [
+      1.0,
+      0.31818
+    ],
+    [
+      1.0,
+      0.32609
+    ],
+    [
+      1.0,
+      0.33546
+    ],
+    [
+      1.0,
+      0.34539
+    ],
+    [
+      1.0,
+      0.35473
+    ],
+    [
+      1.0,
+      0.36458
+    ],
+    [
+      1.0,
+      0.37634
+    ],
+    [
+      1.0,
+      0.38745
+    ],
+    [
+      1.0,
+      0.39924
+    ],
+    [
+      1.0,
+      0.41176
+    ],
+    [
+      1.0,
+      0.4251
+    ],
+    [
+      1.0,
+      0.43933
+    ],
+    [
+      1.0,
+      0.45852
+    ],
+    [
+      1.0,
+      0.47511
+    ],
+    [
+      1.0,
+      0.49763
+    ],
+    [
+      1.0,
+      0.51724
+    ],
+    [
+      1.0,
+      0.53846
+    ],
+    [
+      1.0,
+      0.5615
+    ],
+    [
+      1.0,
+      0.58659
+    ],
+    [
+      1.0,
+      0.61404
+    ],
+    [
+      1.0,
+      0.64417
+    ],
+    [
+      1.0,
+      0.67742
+    ],
+    [
+      0.99048,
+      0.71233
+    ],
+    [
+      0.99048,
+      0.75362
+    ],
+    [
+      0.99048,
+      0.8
+    ],
+    [
+      0.98095,
+      0.84426
+    ],
+    [
+      0.97143,
+      0.89474
+    ],
+    [
+      0.95238,
+      0.9434
+    ],
+    [
+      0.92381,
+      0.9898
+    ],
+    [
+      0.0,
+      1.0
+    ]
+  ],
+  "artifacts": {
+    "lgbm_path": "C:\\Users\\Neil baranwal\\OneDrive\\Desktop\\projects\\Cyberfin\\models\\cyberfin_lgbm.joblib",
+    "gnn_path": "C:\\Users\\Neil baranwal\\OneDrive\\Desktop\\projects\\Cyberfin\\models\\cyberfin_gnn.pt"
+  }
+}

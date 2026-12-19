@@ -60,6 +60,12 @@ coverage.xml
 .env.local
 .env.*.local
 
+# Local runtime databases
+data/*.db
+data/*.db-wal
+data/*.db-shm
+data/*.sqlite*
+
 # Data files (optional - uncomment if you don't want to commit data)
 # cyber_events.csv
 # transactions.csv

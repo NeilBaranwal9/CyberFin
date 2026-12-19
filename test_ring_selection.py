@@ -1,10 +1,5 @@
-"""
-Test ring selection logic for Live Graph view
-"""
+"""Test ring selection logic for Live Graph view."""
 import sys
-if sys.platform == 'win32':
-    import io
-    sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8', errors='replace')
 
 print("=" * 60)
 print("RING SELECTION LOGIC TEST")

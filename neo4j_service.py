@@ -1,7 +1,14 @@
+"""Neo4j service for persistent Account/TRANSFERRED_TO graph operations."""
+from __future__ import annotations
+
+import logging
 import os
-from datetime import datetime
+import time
+from datetime import datetime, timezone
 from functools import lru_cache
 from typing import Any, Dict, List, Optional
+
+logger = logging.getLogger(__name__)
 
 try:
     from neo4j import GraphDatabase
@@ -9,56 +16,80 @@ except ImportError:  # pragma: no cover
     GraphDatabase = None
 
 
+def _utc_now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
 class Neo4jService:
-    """Neo4j service for persistent Account/TRANSFERRED_TO graph operations."""
+    """Neo4j service with graceful unavailability handling and timezone-aware timestamps."""
 
     def __init__(self) -> None:
         self.uri = os.getenv("NEO4J_URI", "bolt://localhost:7687")
         self.user = os.getenv("NEO4J_USER", "neo4j")
         self.password = os.getenv("NEO4J_PASSWORD", "password")
         self.database = os.getenv("NEO4J_DATABASE", "neo4j")
+        self.use_neo4j = os.getenv("USE_NEO4J", "false").lower() == "true"
 
         self.driver = None
         self.available = False
-        if GraphDatabase is None:
+        self._last_failed_connect = 0.0
+        self._retry_cooldown_s = 30.0
+        if GraphDatabase is None or not self.use_neo4j:
             return
-
         self._connect()
 
     def _connect(self) -> bool:
-        """Establish (or re-establish) connection to Neo4j."""
         if GraphDatabase is None:
             self.available = False
             return False
-
+        now = time.monotonic()
+        if self._last_failed_connect and (now - self._last_failed_connect) < self._retry_cooldown_s:
+            return False
         try:
             if self.driver is not None:
                 try:
                     self.driver.close()
-                except Exception:
-                    pass
+                except Exception as exc:
+                    logger.debug("Ignoring error closing stale Neo4j driver: %s", exc)
                 self.driver = None
 
-            self.driver = GraphDatabase.driver(self.uri, auth=(self.user, self.password))
+            self.driver = GraphDatabase.driver(
+                self.uri,
+                auth=(self.user, self.password),
+                connection_timeout=1.5,
+            )
             with self.driver.session(database=self.database) as session:
                 session.run("RETURN 1").single()
             self.available = True
+            self._last_failed_connect = 0.0
             self._ensure_constraints()
             return True
-        except Exception:
+        except Exception as exc:
+            logger.debug("Neo4j unavailable at %s: %s", self.uri, type(exc).__name__)
+            if self.driver is not None:
+                try:
+                    self.driver.close()
+                except Exception as close_exc:
+                    logger.debug("Ignoring close failure: %s", close_exc)
+                self.driver = None
             self.available = False
+            self._last_failed_connect = time.monotonic()
             return False
 
     def close(self) -> None:
         if self.driver is not None:
             self.driver.close()
+            self.driver = None
+        self.available = False
 
     def ensure_available(self) -> bool:
         if self.available and self.driver is not None:
             return True
+        if not self.use_neo4j:
+            return False
         return self._connect()
 
-    def _run(self, query: str, **params):
+    def _run(self, query: str, **params: Any):
         if (not self.available or self.driver is None) and not self._connect():
             raise RuntimeError("Neo4j unavailable")
         with self.driver.session(database=self.database) as session:
@@ -75,9 +106,7 @@ class Neo4jService:
             "MATCH (a:Account {account_id: $account_id}) RETURN a.status AS status",
             account_id=account_id,
         )
-        if not rows:
-            return None
-        return rows[0]["status"]
+        return rows[0]["status"] if rows else None
 
     def get_account(self, account_id: str) -> Optional[Dict[str, Any]]:
         rows = self._run(
@@ -91,9 +120,7 @@ class Neo4jService:
             """,
             account_id=account_id,
         )
-        if not rows:
-            return None
-        return dict(rows[0])
+        return dict(rows[0]) if rows else None
 
     def freeze_account(self, account_id: str, risk_score: int = 0) -> Optional[Dict[str, Any]]:
         rows = self._run(
@@ -112,9 +139,24 @@ class Neo4jService:
             account_id=account_id,
             risk_score=int(risk_score),
         )
-        if not rows:
-            return None
-        return dict(rows[0])
+        return dict(rows[0]) if rows else None
+
+    def unfreeze_account(self, account_id: str, risk_score: Optional[int] = None) -> Optional[Dict[str, Any]]:
+        rows = self._run(
+            """
+            MERGE (a:Account {account_id: $account_id})
+            ON CREATE SET a.created_at = timestamp(),
+                          a.risk_score = coalesce($risk_score, 0)
+            SET a.status = 'ACTIVE',
+                a.unfrozen_at = timestamp()
+            RETURN a.account_id AS account_id,
+                   a.status AS status,
+                   coalesce(a.risk_score, 0) AS risk_score
+            """,
+            account_id=account_id,
+            risk_score=int(risk_score) if risk_score is not None else None,
+        )
+        return dict(rows[0]) if rows else None
 
     def _merge_accounts(self, from_id: str, to_id: str, from_risk: int = 0, to_risk: int = 0) -> None:
         self._run(
@@ -133,16 +175,17 @@ class Neo4jService:
             to_risk=int(to_risk),
         )
 
-    def create_transaction(self, from_id: str, to_id: str, amount: float, txn_id: str, risk_score: int = 0) -> Dict[str, Any]:
-        # Ensure nodes exist first so status checks are always valid.
+    def create_transaction(
+        self,
+        from_id: str,
+        to_id: str,
+        amount: float,
+        txn_id: str,
+        risk_score: int = 0,
+    ) -> Dict[str, Any]:
         self._merge_accounts(from_id=from_id, to_id=to_id, from_risk=risk_score, to_risk=0)
-
         from_status = self.get_account_status(from_id) or "ACTIVE"
-
-        blocked_reason = None
-        if from_status == "FROZEN":
-            blocked_reason = "Source account is frozen"
-
+        blocked_reason = "Source account is frozen" if from_status == "FROZEN" else None
         rel_status = "BLOCKED" if blocked_reason else "APPROVED"
 
         self._run(
@@ -170,15 +213,11 @@ class Neo4jService:
             "from_account": from_id,
             "to_account": to_id,
             "amount": float(amount),
-            "timestamp": datetime.utcnow().isoformat(),
+            "timestamp": _utc_now_iso(),
             "status": rel_status,
             "risk_score": int(risk_score),
         }
-        return {
-            "blocked": rel_status == "BLOCKED",
-            "reason": blocked_reason,
-            "transaction": tx,
-        }
+        return {"blocked": rel_status == "BLOCKED", "reason": blocked_reason, "transaction": tx}
 
     def fetch_graph(self) -> Dict[str, List[Dict[str, Any]]]:
         rows = self._run(
@@ -201,7 +240,6 @@ class Neo4jService:
 
         nodes: Dict[str, Dict[str, Any]] = {}
         edges: List[Dict[str, Any]] = []
-
         for row in rows:
             a_id = row["a_id"]
             nodes[a_id] = {
@@ -209,7 +247,6 @@ class Neo4jService:
                 "status": row.get("a_status") or "ACTIVE",
                 "risk_score": int(row.get("a_risk") or 0),
             }
-
             b_id = row.get("b_id")
             if b_id:
                 nodes[b_id] = {
@@ -217,7 +254,6 @@ class Neo4jService:
                     "status": row.get("b_status") or "ACTIVE",
                     "risk_score": int(row.get("b_risk") or 0),
                 }
-
             if row.get("txn_id") and b_id:
                 edges.append(
                     {
@@ -230,7 +266,6 @@ class Neo4jService:
                         "risk_score": int(row.get("rel_risk") or 0),
                     }
                 )
-
         return {"nodes": list(nodes.values()), "edges": edges}
 
 

@@ -76,8 +76,14 @@ class TestBackendAPI:
         assert data['threshold'] == 70
     
     def test_account_analysis_valid(self):
-        """Test account analysis for valid account"""
-        response = client.get("/account/ACC_002747")
+        """Test account analysis for a valid account queried dynamically"""
+        stream_resp = client.get("/stream/test")
+        assert stream_resp.status_code == 200
+        events = stream_resp.json()["events"]
+        assert len(events) > 0
+        target_account = events[0]["account_id"]
+
+        response = client.get(f"/account/{target_account}")
         assert response.status_code == 200
         data = response.json()
         
@@ -86,7 +92,7 @@ class TestBackendAPI:
         assert 'status' in data
         assert 'cyber_flags' in data
         assert 'financial_flags' in data
-        assert data['account_id'] == 'ACC_002747'
+        assert data['account_id'] == target_account
     
     def test_account_analysis_invalid(self):
         """Test account analysis for invalid account"""
@@ -118,12 +124,17 @@ class TestBackendAPI:
         assert isinstance(data['high_risk_accounts'], int)
     
     def test_account_risk_score_bounds(self):
-        """Test that risk scores are within bounds"""
-        response = client.get("/account/ACC_002747")
-        if response.status_code == 200:
-            data = response.json()
-            if 'risk_score' in data:
-                assert 0 <= data['risk_score'] <= 100
+        """Test that risk scores are within bounds for a dynamically selected account"""
+        flagged_resp = client.get("/flagged/0")
+        assert flagged_resp.status_code == 200
+        accounts = flagged_resp.json()["accounts"]
+        assert len(accounts) > 0
+        target_account = accounts[0]["account_id"]
+
+        response = client.get(f"/account/{target_account}")
+        assert response.status_code == 200
+        data = response.json()
+        assert 0 <= data['risk_score'] <= 100
     
     def test_rings_structure(self):
         """Test rings data structure"""
