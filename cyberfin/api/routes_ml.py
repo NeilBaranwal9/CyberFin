@@ -27,7 +27,8 @@ def ml_metrics():
                 continue
             try:
                 for rule in json.loads(raw):
-                    rule_hits[str(rule.get("rule_id", "UNKNOWN"))] += 1
+                    rule_id = rule.get("rule_id", "UNKNOWN") if isinstance(rule, dict) else str(rule)
+                    rule_hits[str(rule_id)] += 1
             except ValueError:
                 continue
     return {**metrics, "rule_hit_counts": dict(rule_hits.most_common())}

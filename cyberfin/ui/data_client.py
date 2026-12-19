@@ -444,7 +444,11 @@ class CyberFinUIClient:
         for ra in session.execute(select(RiskAssessment).where(RiskAssessment.entity_id.in_(acc_ids)).order_by(RiskAssessment.created_at.desc())).scalars().all():
             if ra.entity_id not in sig_map:
                 rlist = _safe_json(ra.triggered_rules_json, [])
-                sig_map[ra.entity_id] = rlist[0].get("rule_id", "MULTI_SIGNAL") if rlist else "ML_GRAPH_SCORE"
+                if rlist:
+                    first = rlist[0]
+                    sig_map[ra.entity_id] = first.get("rule_id", "MULTI_SIGNAL") if isinstance(first, dict) else str(first)
+                else:
+                    sig_map[ra.entity_id] = "ML_GRAPH_SCORE"
         return acc_map, sig_map
 
     @staticmethod

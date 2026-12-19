@@ -13,6 +13,8 @@ from pathlib import Path
 import pytest
 from streamlit.testing.v1 import AppTest
 
+from cyberfin.db.session import backup_sqlite_db
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 APP_PATH = str(REPO_ROOT / "dashboard_enhanced.py")
 LIVE_DB = REPO_ROOT / "data" / "cyberfin.db"
@@ -44,7 +46,7 @@ def isolated_ui_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     assert LIVE_DB.exists(), "data/cyberfin.db must exist before running UI tests"
     dst_db = tmp_path / "cyberfin_ui_test.db"
     dst_models = tmp_path / "models"
-    shutil.copy2(LIVE_DB, dst_db)
+    backup_sqlite_db(LIVE_DB, dst_db)
     shutil.copytree(LIVE_MODELS, dst_models)
 
     monkeypatch.setenv("CYBERFIN_DB_PATH", str(dst_db))

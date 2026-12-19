@@ -65,6 +65,15 @@ def _run(cmd: list[str]) -> None:
     subprocess.run(cmd, cwd=str(REPO_ROOT), check=True)
 
 
+def _checkpoint_and_dispose() -> None:
+    """Flush SQLite WAL frames into the main DB file so copies stay self-contained."""
+    engine = get_engine()
+    if engine.url.drivername.startswith("sqlite"):
+        with engine.connect() as conn:
+            conn.exec_driver_sql("PRAGMA wal_checkpoint(TRUNCATE);")
+    engine.dispose()
+
+
 def main() -> int:
     (REPO_ROOT / "data").mkdir(parents=True, exist_ok=True)
     (REPO_ROOT / "models").mkdir(parents=True, exist_ok=True)
@@ -92,6 +101,7 @@ def main() -> int:
     else:
         print("[bootstrap] Model artifacts and scored assessments already present — skipping training.")
 
+    _checkpoint_and_dispose()
     print("[bootstrap] CyberFin V2 ready.")
     return 0
 

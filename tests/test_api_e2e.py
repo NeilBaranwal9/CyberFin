@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 
 import backend
 from cyberfin.api.state import get_platform_state
-from cyberfin.db.session import create_db_engine, get_database_url
+from cyberfin.db.session import backup_sqlite_db, create_db_engine, get_database_url
 from cyberfin.engine.copilot import REQUIRED_BRIEF_KEYS
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -22,7 +22,7 @@ def e2e_client(tmp_path_factory):
     tmp_dir = tmp_path_factory.mktemp("cyberfin_e2e")
     src_db = REPO_ROOT / "data" / "cyberfin.db"
     dst_db = tmp_dir / "cyberfin.db"
-    shutil.copy2(src_db, dst_db)
+    backup_sqlite_db(src_db, dst_db)
 
     src_models = REPO_ROOT / "models"
     dst_models = tmp_dir / "models"

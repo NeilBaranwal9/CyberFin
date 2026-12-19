@@ -62,6 +62,18 @@ def get_session_factory(engine: Optional[Engine] = None) -> sessionmaker[Session
     return sessionmaker(bind=target, autoflush=False, autocommit=False, expire_on_commit=False, future=True)
 
 
+def backup_sqlite_db(src_path: str | Path, dst_path: str | Path) -> Path:
+    """Atomically copy a SQLite database including uncommitted WAL pages."""
+    import sqlite3
+
+    src = Path(src_path).resolve()
+    dst = Path(dst_path).resolve()
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    with sqlite3.connect(str(src)) as src_conn, sqlite3.connect(str(dst)) as dst_conn:
+        src_conn.backup(dst_conn)
+    return dst
+
+
 @contextmanager
 def session_scope(engine: Optional[Engine] = None) -> Iterator[Session]:
     factory = get_session_factory(engine)
