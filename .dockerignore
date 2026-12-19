@@ -8,49 +8,33 @@ __pycache__/
 dist/
 build/
 
-# Virtual environments
+# Virtual environments & tooling
+.venv/
 venv/
 env/
 ENV/
-
-# IDE
 .vscode/
 .idea/
-*.swp
-*.swo
-*~
-
-# Testing
+.claude/
+.repowise/
+.git/
+.github/
 .pytest_cache/
 .coverage
 htmlcov/
-*.cover
 
-# Git
-.git/
-.gitignore
-
-# Documentation (not needed in container)
-*.md
-*.txt
-!requirements.txt
-
-# Jupyter
-.ipynb_checkpoints/
-*.ipynb
-
-# Environment
+# Local secrets & runtime DB state (generated/mounted via bootstrap & volumes)
 .env
-.env.example
+data/*.db
+data/*.db-wal
+data/*.db-shm
 
-# Data (will be generated or mounted)
-# Uncomment if you want to generate data in container
-# cyber_events.csv
-# transactions.csv
-
-# Logs
+# Logs & OS files
 *.log
-
-# OS
 .DS_Store
 Thumbs.db
+
+# Jupyter & old docs not needed in runtime image
+*.ipynb
+.ipynb_checkpoints/
+docs/

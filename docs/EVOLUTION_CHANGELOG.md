@@ -109,3 +109,25 @@
 - Full suite: `pytest tests/ -v` → `112 passed, 58 warnings in 229.67s (0:03:49)`, exit code `0`.
 - Static audit: `python scripts/audit_codebase.py` → `0 issues` across 64 source files, exit code `0`.
 - Verified live `data/cyberfin.db` remained unpolluted after all tests.
+
+## Phase 6 — Production Packaging, CI/CD, Benchmarking & Docs Overhaul (2026-12-19)
+
+### Packaging, Launchers & CI
+- Created `scripts/bootstrap.py` for idempotent fresh-clone / container initialization (auto-runs `data_generator.py --seed 42` and `python -m cyberfin.engine.ml_pipeline` when DB or model artifacts are absent).
+- Upgraded `Dockerfile` (`python:3.11-slim`, non-root user, `libgomp1` for LightGBM, CPU-only PyTorch wheel optimization, pure-Python `HEALTHCHECK` removing `curl` dependency), `docker-compose.yml` (`backend` + `dashboard` sharing named `/app/data` and `/app/models` volumes, `env_file` `required: false`, optional `profiles: ["postgres"]` `postgres:16-alpine`), and `.dockerignore`. Validated `docker compose config --quiet` (default + `postgres` profile, both exit `0`).
+- Updated `run_dashboard_enhanced.bat` and `run_backend.bat`; added `start_cyberfin.ps1` and `start_cyberfin.sh`.
+- Added `.github/workflows/ci.yml` enforcing `audit_codebase.py`, `scripts/bootstrap.py`, and `pytest tests/ -v --tb=short` on Python 3.11.
+
+### Benchmarking, Static Audit & Documentation
+- Created and executed `scripts/benchmark.py` against an isolated temporary copy of `data/cyberfin.db` and `models/` (`docs/BENCHMARK_RESULTS.json`, exit `0`):
+  - 4-layer scoring latency (`60` tx): `p50=17.84 ms`, `p95=25.50 ms`, `p99=639.89 ms` (full E2E SQLite ingest `p50=1,393.57 ms`, `p95=1,534.73 ms`).
+  - Graph analytics: `5` rings, `3` circular wash loops in `419.34 ms`.
+  - FIU-IND STR PDF (`ACC_000678`): `55.98 ms`, `9,035` bytes, valid `%PDF`.
+  - All 5 live attack injections caught (`max_risk_score` `71.59–78.62`, `1–5` cases opened each).
+- Extended `scripts/audit_codebase.py` to scan companion docs (`README.md`, `DEMO_CHEAT_SHEET.txt`, `TESTING_GUIDE.md`, `AI_FEATURES_GUIDE.md`, `GNN_INTEGRATION_COMPLETE.md`, `PROJECT_INDEX.md`) for legacy demo IDs, deprecated `google-generativeai`, and quarantined `.pth` references.
+- Rewrote `README.md` (Mermaid architecture, verified benchmark tables with synthetic disclosure, typology matrix, Quick Start, 2-minute walkthrough, API reference) and updated all 5 companion docs to match V2 accurately.
+
+### Final Verification
+- `python scripts/audit_codebase.py`: `0 issues` across `66` source Python files, `requirements.txt`, and `6` companion docs (`exit 0`).
+- `python scripts/benchmark.py`: `exit 0`.
+- `pytest tests/ -v --tb=short`: `112 passed, 58 warnings in 228.60s (0:03:48)` (`exit 0`).

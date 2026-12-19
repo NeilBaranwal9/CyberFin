@@ -94,16 +94,19 @@
 - [x] Write & pass `tests/test_dashboard_ui.py` (4 tests using `streamlit.testing.v1.AppTest` against isolated temp DB + temp `models/` copy)
 - [x] Gate: `pytest tests/ -v` (`112 passed, 58 warnings, exit 0`) + `python scripts/audit_codebase.py` (`0 issues` across 64 files, `exit 0`) + live `data/cyberfin.db` confirmed unpolluted
 
-**Gate Status:** COMPLETE — Awaiting `PROCEED TO PHASE 6`.
+**Gate Status:** COMPLETE — Passed (`5fad13a`, pushed to `origin/feat/cyberfin-v2-evolution`).
 
 ---
 
 ## Phase 6: Dockerization, CI/CD, Full Regression & Executive README Overhaul
-- [ ] Upgrade `Dockerfile`, `docker-compose.yml`, `.env.example`, `.github/workflows/ci.yml`
-- [ ] Update `run_dashboard_enhanced.bat`, add `start_cyberfin.ps1` and `start_cyberfin.sh`
-- [ ] Create & run `scripts/benchmark.py` (real p50/p95 latency, PR-AUC/ROC-AUC, ring counts, PDF gen time)
-- [ ] Rewrite `README.md` with verified Mermaid architecture, real benchmarks, Quick Start, and Demo Walkthrough
-- [ ] Update/clean outdated companion docs (`TESTING_GUIDE.md`, `AI_FEATURES_GUIDE.md`, `GNN_INTEGRATION_COMPLETE.md`, `DEMO_CHEAT_SHEET.txt`)
-- [ ] Gate: Final `pytest tests/ -v --tb=short`, `python scripts/audit_codebase.py`, `python scripts/benchmark.py`
+- [x] Create idempotent `scripts/bootstrap.py` (auto-seeds `data/cyberfin.db` and trains LightGBM/GraphSAGE if missing on fresh clone/container)
+- [x] Upgrade `Dockerfile` (`python:3.11-slim`, non-root `cyberfin` user, `libgomp1` for LightGBM, CPU-only PyTorch, pure-Python `HEALTHCHECK` replacing `curl`), `docker-compose.yml` (`backend` + `dashboard` sharing named volumes, `env_file` `required: false`, optional `profiles: ["postgres"]` `postgres:16-alpine`), and `.dockerignore`
+- [x] Validate `docker compose config --quiet` (default + `postgres` profile, both exit `0`) and `scripts/bootstrap.py` (exit `0`)
+- [x] Update `run_dashboard_enhanced.bat`, `run_backend.bat`, and add `start_cyberfin.ps1` and `start_cyberfin.sh`
+- [x] Add `.github/workflows/ci.yml` (`audit_codebase.py` + `scripts/bootstrap.py` + `pytest tests/ -v --tb=short` on Python 3.11)
+- [x] Create & run isolated `scripts/benchmark.py` (`BENCHMARK_EXIT=0`, snapshot in `docs/BENCHMARK_RESULTS.json`)
+- [x] Extend `scripts/audit_codebase.py` to scan companion docs (`README.md`, `DEMO_CHEAT_SHEET.txt`, `TESTING_GUIDE.md`, `AI_FEATURES_GUIDE.md`, `GNN_INTEGRATION_COMPLETE.md`, `PROJECT_INDEX.md`)
+- [x] Rewrite `README.md` (Mermaid architecture, verified benchmarks table, typology matrix, Quick Start, 2-min demo walkthrough, API reference) and update all 5 companion docs
+- [x] Gate: Final `pytest tests/ -v --tb=short` (`112 passed, 58 warnings, exit 0`), `python scripts/audit_codebase.py` (`0 issues` across 66 Python files + `requirements.txt` + 6 docs, `exit 0`), `python scripts/benchmark.py` (`exit 0`), live `data/cyberfin.db` unpolluted
 
-**Gate Status:** PENDING
+**Gate Status:** COMPLETE — Ready for final commit, push & PR merge to `main`.

@@ -1,339 +1,210 @@
-# 🛡️ CyberFin - Money Mule Detection System
+# CyberFin V2 — Cyber-Financial Money Mule Detection Platform
 
-**Stop money laundering by detecting suspicious account networks in real-time.**
+**CyberFin V2** is a real-time **cyber-financial AML and money mule detection platform** combining point-in-time cyber telemetry (RAT overlays, VPN/Tor, SIM swap, impossible travel), payment velocity analytics, heterogeneous entity-graph & inductive PyTorch GraphSAGE intelligence, decoupled chronological LightGBM with exact SHAP attribution, an evidence-grounded Gemini investigator copilot (`google-genai`), and automated **FIU-IND FINnet 2.0 STR / FinCEN SAR PDF** reporting.
 
-![Status](https://img.shields.io/badge/Status-Ready-brightgreen) ![Python](https://img.shields.io/badge/Python-3.10+-blue)
-
----
-
-## 🎯 What Does This Do?
-
-CyberFin detects "money mules" - people (often victims) whose bank accounts are used to launder money. It combines:
-- Cyber security events (logins, malware, IP changes)
-- Financial transactions (amounts, timing, beneficiaries)
-- AI analysis to explain suspicious patterns
-
-**Real Impact:** India identified 19 lakh mule accounts in 2025-2026, with ₹21,367 crore lost.
+Aligned with multi-layer banking AML patterns (RBI MuleHunter.AI-style fusion, I4C suspect-registry enrichment, and PMLA 2002 STR workflows), CyberFin V2 ships as a modular FastAPI v1 + WebSocket backend, a dark-mode 6-view Streamlit SOC Command Center, and a unified SQLAlchemy 2.0 persistence layer (SQLite default, PostgreSQL ready).
 
 ---
 
-## 🚀 Quick Start (3 Steps)
+## Architecture
 
-### Step 1: Install Python
-
-**Windows:**
-1. Download from [python.org](https://www.python.org/downloads/)
-2. Run installer, check "Add Python to PATH"
-3. Click "Install Now"
-
-**Mac:** `brew install python`
-
-**Linux:** `sudo apt install python3 python3-pip`
-
-### Step 2: Install & Setup
-
-Open terminal in the `CyberFin` folder:
-
-```bash
-# Install dependencies (takes 2 minutes)
-pip install -r requirements.txt
-
-# Generate sample data (takes 5 seconds)
-python data_generator.py
+```mermaid
+flowchart LR
+    Sim["Adversarial Simulator & Live Attack Injector (5 Typologies + Hard Negatives)"] --> API["FastAPI v1 + WebSocket /ws/live-feed (backend.py)"]
+    API --> DB[("SQLAlchemy 2.0 DB: SQLite data/cyberfin.db or PostgreSQL")]
+    API --> L1["Layer 1: 22 Point-in-Time Features & 13 Weighted AML Rules"]
+    L1 --> L2["Layer 2: Heterogeneous Entity Graph, Louvain Rings, Wash Cycles & PyTorch GraphSAGE"]
+    L1 --> L3["Layer 3: Decoupled LightGBM (28 Features) + Platt Calibration + Top-6 SHAP"]
+    L2 --> Fuse["Hybrid Risk Fusion (0-100) -> ALLOW / CHALLENGE / HOLD / BLOCK"]
+    L3 --> Fuse
+    Fuse --> DB
+    Fuse --> L4["Layer 4: Evidence-Grounded Gemini Copilot (google-genai + Deterministic Fallback)"]
+    L4 --> PDF["FIU-IND FINnet 2.0 STR PDF (reportlab) + JSON/CSV Bundles"]
+    DB --> UI["Dark SOC Command Center (6 Views, PyVis Inline Graph, Plotly SHAP)"]
+    API --> UI
 ```
 
-### Step 3: Launch Dashboard
-
-```bash
-streamlit run dashboard_enhanced.py
-```
-
-**Or on Windows, double-click:** `run_dashboard_enhanced.bat`
-
-Dashboard opens automatically at http://localhost:8501
-
-**That's it! You're running CyberFin.** 🎉
+### 4-Layer Detection Design (Anti-Leakage & Decoupled SHAP)
+- **Layer 1 (`cyberfin/engine/features.py`, `rules.py`):** Bisect-indexed point-in-time (`<= timestamp`) velocity, pass-through, structuring (`₹45k–₹49.8k`), dormancy break, Haversine impossible travel, RAT/emulator/VPN, onboarding/hotspot PIN, and suspect-registry hit features + 13 deterministic AML rules.
+- **Layer 2 (`cyberfin/engine/graph_engine.py`, `gnn_model.py`):** NetworkX `MultiDiGraph` (`ACCOUNT`, `DEVICE`, `IP`, `BENEFICIARY`), deterministic seeded Louvain ring detection (`random_state=42`), rapid-velocity 3–6 hop circular wash-loop detection, centrality/proximity metrics (`include_frozen_status=False` on split graphs to prevent backward freeze leakage), and a pure-PyTorch 2-layer inductive **GraphSAGE** (`models/cyberfin_gnn.pt`).
+- **Layer 3 (`cyberfin/engine/ml_pipeline.py`, `scorer.py`):** LightGBM (`class_weight="balanced"`) trained chronologically (70/15/15 split) on **28 interpretable cyber, financial, onboarding, and graph features** with `gnn_probability` intentionally excluded to eliminate stacking dominance. Regularized Platt calibration (`C=0.25`) + exact `shap.TreeExplainer` top-6 signed contributions. Fused as `0.20 × Rules + 0.25 × Graph/GNN + 0.55 × LightGBM`.
+- **Layer 4 (`cyberfin/engine/copilot.py`):** Strict JSON Evidence Packet → official `google-genai` SDK (`gemini-2.5-flash` / `GEMINI_MODEL`) producing structured executive summaries, typology, vector, recommended actions, victim guidance, and GS1 STR narrative — with automatic deterministic grounded fallback when `GEMINI_API_KEY` is absent or unavailable.
 
 ---
 
-## 📖 How to Use
+## Verified Performance & ML Benchmarks
 
-### Main Features
+> **Disclosure:** All metrics below are **exact, verified outputs** generated by `python scripts/benchmark.py` (snapshot in [`docs/BENCHMARK_RESULTS.json`](docs/BENCHMARK_RESULTS.json)) and `models/metrics.json` (`cyberfin-v2.1-20261219052552`) on the **synthetic reproducible ecosystem (`--seed 42`, 48 days)**. They demonstrate engineering correctness and end-to-end pipeline behavior, **not** production bank data performance.
 
-**1. Dashboard View** (Default)
-- See all high-risk accounts
-- View detected mule rings
-- Export compliance reports
+### Dataset Scale (`data/cyberfin.db`)
+| Metric | Verified Value |
+|---|---|
+| Monitored Accounts | **680** (`588` benign = `86.47%`, `92` mules = `13.53%`) |
+| Benign Hard Negatives | **28** `HARD_NEGATIVE_MERCHANT` + **20** `HARD_NEGATIVE_TRAVELER` |
+| Devices | **673** |
+| Cyber Events | **23,235** |
+| Transactions | **10,091** |
+| Suspect Registry Entries | **26** (`I4C_REGISTRY`, `INTERNAL_FRAUD`, `BANK_CONSORTIUM`) |
 
-**2. Account Lookup**
-- Enter account ID (try `ACC_002747`)
-- See risk score and flags
-- Get AI explanation
-- Freeze account if needed
+### Chronological Test Split ML Metrics (`models/metrics.json`)
+- **Split Counts:** `TRAIN 7,064 (370 pos)` · `VAL 1,514 (129 pos)` · `TEST 1,513 (105 pos, 759 hard neg)` · Decision threshold `0.2958`
 
-**3. Ring Analysis**
-- View detected mule networks
-- See all connected accounts
-- Get AI explanation of patterns
+| Metric | Verified Value |
+|---|---|
+| Test ROC-AUC | **0.9993** |
+| Test PR-AUC | **0.9925** |
+| Test F1 | **0.8490** |
+| Precision @ Top 5% | **1.0000** |
+| Recall @ 1% FPR | **0.9810** |
+| Confusion Matrix (`[[TN, FP], [FN, TP]]`) | `[[1372, 36], [1, 104]]` |
+| Unseen-Account Test PR-AUC (`1,449` tx) | **0.9883** |
+| GraphSAGE Standalone PR-AUC (Layer 2) | **1.0000** |
+| Hard-Negative FPR — Rule-Only | **1.84%** (`0.0184`) |
+| Hard-Negative FPR — Hybrid ML | **1.32%** (`0.0132`) |
 
-**4. Live Graph**
-- Visualize account connections
-- See network relationships
-- Interactive exploration
+### Runtime Latency & Artifact Benchmarks (`scripts/benchmark.py`, 60 samples, isolated temp DB)
+| Benchmark | p50 | p95 | p99 | Notes |
+|---|---|---|---|---|
+| 4-Layer Scoring + SHAP | **17.84 ms** | **25.50 ms** | **639.89 ms** | Cold/GC spike on p99; steady state ~18–26 ms |
+| Full E2E Transaction Ingest | **1,393.57 ms** | **1,534.73 ms** | **2,446.21 ms** | Includes SQLite write + full ecosystem reload |
+| Graph Rings & Wash-Loop Detection | **419.34 ms** | — | — | `5` Louvain/shared-infra rings, `3` circular cycles |
+| FIU-IND STR PDF Export (`ACC_000678`) | **55.98 ms** | — | — | `9,035 bytes`, valid `%PDF` header |
 
-### Quick Actions
+*Architectural note:* Current single-transaction E2E ingest reloads the full ecosystem DataFrame from SQLite for strict consistency across tests and single-node demos; incremental in-memory window updates are the natural scaling step for high-TPS production Kafka/Postgres deployments.
 
-**Analyze an Account:**
-1. Click "Account Lookup" at top
-2. Enter: `ACC_002747`
-3. Click "Analyze"
-4. View risk score (0-100)
-5. Read AI explanation
-
-**View a Mule Ring:**
-1. Click "Ring Analysis" at top
-2. Select any ring from dropdown
-3. Click "🤖 Generate AI Explanation"
-4. See how the network operates
-
-**Export Report:**
-1. Click "📄 Generate SAR Report" in sidebar
-2. Click "⬇️ Download SAR Report"
-3. Get professional CSV report
-
----
-
-## 🎮 Try These Examples
-
-**High-Risk Accounts to Test:**
-- `ACC_002747` - Risk: 90/100 (malware + rapid transactions)
-- `ACC_004611` - Risk: 90/100 (foreign IP + structuring)
-- `ACC_000815` - Risk: 88/100 (multiple devices)
-
-**Interesting Rings:**
-- Ring 13 - 23 accounts sharing beneficiaries
-- Ring 0 - 479 accounts (largest network)
+### Live Attack Injection Benchmarks (5 Typologies)
+| Typology | Events | Max Risk Score | Cases Created | E2E Time | Top 3 SHAP Drivers |
+|---|---|---|---|---|---|
+| `rat_ato` | 5 | **78.62** | 1 | 11,368.92 ms | `min_hops_to_suspect_or_frozen`, `amount_to_income_ratio`, `in_out_degree_ratio` |
+| `mule_farm` | 10 | **76.84** | 5 | 18,291.42 ms | `min_hops_to_suspect_or_frozen`, `amount_to_income_ratio`, `pagerank` |
+| `dormant_passthrough` | 5 | **76.44** | 1 | 11,151.72 ms | `min_hops_to_suspect_or_frozen`, `amount_to_income_ratio`, `pagerank` |
+| `circular_layering` | 8 | **72.63** | 3 | 15,620.79 ms | `min_hops_to_suspect_or_frozen`, `amount_to_income_ratio`, `in_out_degree_ratio` |
+| `smurfing_funnel` | 9 | **71.59** | 3 | 17,077.83 ms | `min_hops_to_suspect_or_frozen`, `amount_to_income_ratio`, `pagerank` |
 
 ---
 
-## 🔧 Troubleshooting
+## Detection Typologies & Hard-Negative Matrix
 
-**Dashboard won't start?**
-```bash
-pip install streamlit
-streamlit run dashboard_enhanced.py
-```
+| Cohort | Ground Truth | Behavioral Signature |
+|---|---|---|
+| `DORMANT_PASSTHROUGH` | Mule | 30+ days dormant, sudden spike >3x declared income, >85% drained within 15 min |
+| `SMURFING_FUNNEL` | Mule | Structured transfers (`₹45,000–₹49,800`) below `₹50k` threshold funneling to aggregators |
+| `RAT_ACCOUNT_TAKEOVER` | Mule | `RAT_SESSION_ACTIVE` / rooted emulator + VPN/impossible travel + `NEW_BENEFICIARY` + IMPS drain |
+| `CIRCULAR_LAYERING` | Mule | Rapid 4–6 hop wash loop retaining 1–3% commission per hop within 30 min |
+| `SHARED_INFRA_MULE_FARM` | Mule | 8–18 accounts sharing 1–2 device fingerprints, proxy IPs, hotspot PINs & I4C hits |
+| `HARD_NEGATIVE_MERCHANT` | Benign | High fan-in UPI transfers, aged KYC, trusted device, zero RAT/malware |
+| `HARD_NEGATIVE_TRAVELER` | Benign | Frequent multi-city logins, consistent trusted device, normal spend ratios |
 
-**No data files?**
-```bash
-python data_generator.py
-```
+---
 
-**Port already in use?**
-```bash
-streamlit run dashboard_enhanced.py --server.port 8502
-```
+## Quick Start
 
-**Import errors?**
+### Option A — Local Python (3 Steps)
 ```bash
 pip install -r requirements.txt
+python scripts/bootstrap.py
+streamlit run dashboard_enhanced.py
 ```
+Optional FastAPI backend (separate terminal):
+```bash
+python -m uvicorn backend:app --host 0.0.0.0 --port 8000
+```
+- **Dark SOC Command Center:** http://localhost:8501
+- **FastAPI Interactive Docs:** http://localhost:8000/docs
+- **Live WebSocket Feed:** `ws://localhost:8000/ws/live-feed`
+
+Platform launchers:
+- **Windows:** `run_dashboard_enhanced.bat`, `run_backend.bat`, or `./start_cyberfin.ps1`
+- **macOS / Linux:** `bash start_cyberfin.sh` (`--backend-only` / `--dashboard-only`)
+
+### Option B — One-Command Docker Compose
+```bash
+# Default SQLite mode (zero external DB required)
+docker compose up --build
+
+# Optional enterprise PostgreSQL profile
+docker compose --profile postgres up --build
+```
+Set optional `GEMINI_API_KEY` (and `GEMINI_MODEL=gemini-2.5-flash`) in `.env` copied from `.env.example`. When unset, the platform runs cleanly in deterministic evidence-grounded fallback mode.
 
 ---
 
-## 🤖 Optional: Enable AI Features
+## 2-Minute Live Demo Walkthrough
 
-CyberFin works without AI, but for enhanced explanations:
-
-1. Get free API key from [Google AI Studio](https://aistudio.google.com/app/apikey)
-2. Create `.env` file in CyberFin folder:
-```
-GEMINI_API_KEY=your_key_here
-```
-3. Restart dashboard
-
-**Without API key:** System uses smart fallback mode (still works great!)
+1. **Live Operations Command Center (View 1):** Review the 6-metric KPI ribbon (`Monitored Accounts`, `Critical / High Alerts`, `Active Mule Rings`, `Blocked / Frozen Vol`, `Model Test PR-AUC`, `p95 Latency`), then click **Inject RAT Account Takeover** to execute a live multi-step attack through ingestion and all 4 detection layers.
+2. **Entity 360 Workbench (View 3):** Click **Investigate Caught Account ->** to inspect the KYC/I4C badge strip, 4-layer score fusion bars, **decoupled top-6 SHAP waterfall**, and **interleaved cyber-financial timeline**.
+3. **Mule Ring & Wash-Loop Graph Explorer (View 4):** Select a detected ring or search a 1–2 hop ego subgraph, toggle **Highlight Detected Wash-Loop Cycles**, and inspect shared-device purple hexagons, IP cyan diamonds, and wash-loop crimson edges. Generate a **Ring AI Brief**.
+4. **Action & Regulatory Filing:** Back in **Entity 360**, click **Freeze Account**, **Confirm Mule**, **Generate AI Brief**, and **Download FIU-IND STR (PDF)** (enabled on both active and frozen accounts; generates a 7-section PMLA 2002 / FINnet 2.0 PDF and logs `SAR_GENERATED`).
+5. **ML Governance & Immutable Audit Log (Views 5 & 6):** Inspect real ROC/PR curves, confusion matrix, Hard-Negative FPR, typology coverage, trigger **Retrain Model with Analyst Feedback**, and review the append-only audit timeline (`ACCOUNT_FROZEN`, `CASE_UPDATED`, `SAR_GENERATED`, `ATTACK_INJECTED`, `MODEL_RETRAINED`).
 
 ---
 
-## 📊 What You'll See
+## API Reference (FastAPI v1, `backend.py`)
 
-**Dashboard Metrics:**
-- Total accounts monitored
-- High-risk accounts detected
-- Mule rings identified
-- Blocked transactions
+| Method | Endpoint | Purpose |
+|---|---|---|
+| `POST` | `/api/v1/ingest/transaction` | Persist, score in real time, auto-open case (`>=70`), broadcast WS |
+| `POST` | `/api/v1/ingest/cyber` | Persist cyber anomaly, re-score entity, broadcast WS |
+| `WS` | `/ws/live-feed` | Multi-client real-time scored event & alert stream |
+| `POST` | `/api/v1/simulator/start` · `/stop` | Background live stream runner controls |
+| `GET` | `/api/v1/simulator/status` | Runner status and supported typologies |
+| `POST` | `/api/v1/simulator/inject/{typology}` | Inject live attack (`rat_ato`, `smurfing_funnel`, `dormant_passthrough`, `circular_layering`, `mule_farm`) |
+| `GET` | `/api/v1/dashboard/summary` | KPI ribbon, model version, PR-AUC, p50/p95 latency |
+| `GET` | `/api/v1/accounts` · `/accounts/{id}` | Filterable account list & full Entity 360 payload |
+| `POST` | `/api/v1/accounts/{id}/freeze` · `/unfreeze` | Persist status, escalate cases, append audit log |
+| `POST` | `/api/v1/accounts/{id}/ai-brief` | Evidence-grounded Gemini/fallback investigation brief |
+| `GET` | `/api/v1/rings` · `/graph/subgraph` | Detected rings and Cytoscape/PyVis subgraph payload |
+| `POST` | `/api/v1/rings/{ring_id}/ai-brief` | Cluster-level grounded AI intelligence brief |
+| `GET` / `PATCH` | `/api/v1/cases` · `/cases/{case_id}` | Case triage queue and status/notes updates |
+| `GET` | `/api/v1/audit-logs` | Immutable append-only compliance audit trail |
+| `GET` | `/api/v1/ml/metrics` · `/metrics` | `models/metrics.json`, rule hits & live telemetry |
+| `POST` | `/api/v1/ml/retrain` | Retrain incorporating analyst-confirmed case labels |
+| `GET` | `/api/v1/reports/str/{id}/pdf` | 7-section FIU-IND FINnet 2.0 STR PDF (`application/pdf`) |
+| `GET` | `/api/v1/reports/str/{id}/bundle` · `/export.csv` | JSON evidence bundle & bulk compliance CSV |
 
-**Risk Levels:**
-- 🟢 0-49: Low Risk
-- 🟡 50-69: High Risk (review needed)
-- 🔴 70-100: Critical Risk (freeze recommended)
-
-**AI Explanations:**
-- Why account is suspicious
-- How victim was likely recruited
-- Recommended actions
-- Investigation steps
+Legacy endpoints (`/`, `/stats`, `/flagged/{threshold}`, `/rings`, `/analyze/{account_id}`, `/events`) remain mounted for backwards compatibility.
 
 ---
 
-## 📁 Key Files
+## Repository Structure
 
-```
+```text
 CyberFin/
-├── dashboard_enhanced.py      # Main dashboard (run this!)
-├── data_generator.py          # Creates sample data
-├── detection_engine.py        # Risk detection logic
-├── backend.py                 # API server (optional)
-├── requirements.txt           # Dependencies
-├── cyber_events.csv           # Generated data
-└── a_transactions.csv         # Generated data
+├── backend.py                     # FastAPI v2.1 entrypoint (mounts cyberfin/api + legacy routes)
+├── dashboard_enhanced.py          # Thin Streamlit entrypoint (routes 6 views under cyberfin/ui/)
+├── data_generator.py              # Reproducible adversarial simulator CLI + legacy CSV exporter
+├── cyberfin/
+│   ├── db/                        # SQLAlchemy 2.0 ORM (9 normalized tables, SQLite/PostgreSQL)
+│   ├── simulator/                 # Ecosystem generator + live_stream.py 5-typology attack injector
+│   ├── engine/                    # features, rules, graph_engine, gnn_model, ml_pipeline, scorer, copilot
+│   ├── api/                       # 7 modular FastAPI routers, Pydantic v2 schemas, WS manager, PlatformState
+│   ├── reporting/                 # Pure-Python reportlab FIU-IND FINnet 2.0 STR PDF engine
+│   └── ui/                        # Dark SOC theme, API/embedded data_client, Plotly charts, PyVis graph, 6 views
+├── models/                        # cyberfin_gnn.pt, cyberfin_lgbm.joblib, metrics.json
+├── scripts/                       # bootstrap.py, benchmark.py, audit_codebase.py
+├── tests/                         # Legacy + regression/ + DB + ML + E2E API + Streamlit AppTest
+├── docs/                          # AUDIT_REPORT.md, EVOLUTION_CHECKLIST.md, EVOLUTION_CHANGELOG.md, BENCHMARK_RESULTS.json
+├── Dockerfile                     # Python 3.11-slim, non-root, CPU PyTorch, libgomp1, pure-Python healthcheck
+├── docker-compose.yml             # Backend + Dashboard + optional postgres profile
+└── .github/workflows/ci.yml       # Audit + fresh-clone bootstrap + full pytest suite
 ```
 
 ---
 
-## 🧪 Testing
-
-Verify everything works:
+## Testing, Audit & CI
 
 ```bash
-pytest tests/ -v -m "not slow"
+python scripts/audit_codebase.py     # Hard gate: 0 hardcoded IDs, legacy SDKs, stubs, or secret prints
+python scripts/benchmark.py          # Isolated temp-DB latency, ML, ring, injector & PDF benchmark
+pytest tests/ -v --tb=short          # Full suite: 112 tests (legacy, regression, DB, ML, E2E API, AppTest)
 ```
 
-Expected: ✅ 52 tests passed
+GitHub Actions (`.github/workflows/ci.yml`) enforces all three checks automatically on push and pull requests against a clean Python 3.11 environment.
 
----
-
-## 💻 System Requirements
-
-- **Python:** 3.10 or higher
-- **RAM:** 4GB minimum
-- **Disk:** 500MB free space
-- **OS:** Windows, Mac, or Linux
-- **Internet:** For initial setup only
-
----
-
-## 🎓 Understanding the System
-
-**What are money mules?**
-People whose bank accounts are used to transfer illegal money. Often victims recruited through fake job offers.
-
-**How does detection work?**
-1. Analyzes cyber events (malware, suspicious logins)
-2. Tracks financial transactions (amounts, timing)
-3. Builds network graph (who's connected to whom)
-4. Calculates risk scores (0-100)
-5. Identifies mule rings (groups working together)
-
-**Why is this important?**
-- Stops money laundering
-- Protects victims
-- Helps compliance teams
-- Prevents financial crime
-
----
-
-## 🚀 Advanced Usage
-
-### Run Backend API (Optional)
-
-```bash
-python backend.py
-```
-
-API docs: http://localhost:8000/docs
-
-### Run Tests
-
-```bash
-# Quick tests
-pytest tests/ -v -m "not slow"
-
-# All tests
-pytest tests/ -v
-
-# With coverage
-pytest tests/ --cov=. --cov-report=html
-```
-
-### Use Virtual Environment (Recommended)
-
-**Windows:**
-```bash
-python -m venv venv
-venv\Scripts\activate
-pip install -r requirements.txt
-```
-
-**Mac/Linux:**
-```bash
-python3 -m venv venv
-source venv/bin/activate
-pip install -r requirements.txt
-```
-
----
-
-## 📚 Additional Documentation
-
-- `DEMO_CHEAT_SHEET.txt` - Quick demo guide
-- `TESTING_GUIDE.md` - Testing details
-- `AI_FEATURES_GUIDE.md` - AI setup guide
-- `GNN_INTEGRATION_COMPLETE.md` - AI model details
-
----
-
-## 🎯 Quick Commands
-
-```bash
-# Generate data
-python data_generator.py
-
-# Run dashboard
-streamlit run dashboard_enhanced.py
-
-# Run backend (optional)
-python backend.py
-
-# Run tests
-pytest tests/ -v -m "not slow"
-```
-
----
-
-## 🆘 Need Help?
-
-1. **Check troubleshooting section above**
-2. **Regenerate data:** `python data_generator.py`
-3. **Reinstall dependencies:** `pip install -r requirements.txt`
-4. **Use different port:** `streamlit run dashboard_enhanced.py --server.port 8502`
-
----
-
-## 🏆 Features
-
-✅ Real-time risk detection  
-✅ AI-powered explanations  
-✅ Network visualization  
-✅ Compliance reporting  
-✅ One-click account freezing  
-✅ Victim education scenarios  
-✅ Professional SAR exports  
-✅ 66 automated tests  
-
----
-
-## 📞 Support
-
-**Common Issues:**
-- Dashboard won't start → Install streamlit
-- No data → Run data_generator.py
-- Import errors → Run pip install -r requirements.txt
-- Port in use → Use different port (8502)
-
----
-
-**Built for detecting financial crime and protecting victims** 🛡️
-
-*CyberFin - Stop the Money Before It Disappears*
+## Companion Docs
+- [`TESTING_GUIDE.md`](TESTING_GUIDE.md) — Test suite layout and commands
+- [`AI_FEATURES_GUIDE.md`](AI_FEATURES_GUIDE.md) — Evidence-grounded Gemini copilot & fallback guide
+- [`GNN_INTEGRATION_COMPLETE.md`](GNN_INTEGRATION_COMPLETE.md) — Inductive PyTorch GraphSAGE architecture
+- [`DEMO_CHEAT_SHEET.txt`](DEMO_CHEAT_SHEET.txt) — Concise 2-minute live demo script
+- [`PROJECT_INDEX.md`](PROJECT_INDEX.md) — Complete V2 module index
+- [`docs/EVOLUTION_CHANGELOG.md`](docs/EVOLUTION_CHANGELOG.md) — Phase 0–6 engineering changelog
