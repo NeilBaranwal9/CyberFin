@@ -31,7 +31,7 @@
 - [x] Create `scripts/audit_codebase.py` (fails on hardcoded IDs, legacy `google.generativeai`, import-time stdout/stderr reassignment, secret printing, stubs/TODO/FIXME/NotImplementedError, random risk scoring)
 - [x] Gate: `pytest tests/ -v` (`77 passed, 3 warnings, exit 0`) AND `python scripts/audit_codebase.py` (`0 issues, exit 0`)
 
-**Gate Status:** COMPLETE — Awaiting `PROCEED TO PHASE 2`.
+**Gate Status:** COMPLETE — Passed (`7ca11ab`).
 
 ---
 
@@ -44,7 +44,7 @@
 - [x] Write & pass `tests/test_database_and_simulator.py` (12 tests)
 - [x] Gate: `python data_generator.py --seed 42` + `FK_CHECK: []` + `pytest tests/ -v` (`89 passed, 3 warnings, exit 0`) + `python scripts/audit_codebase.py` (`0 issues, exit 0`)
 
-**Gate Status:** COMPLETE — Awaiting `PROCEED TO PHASE 3`.
+**Gate Status:** COMPLETE — Passed (`564574e`).
 
 ---
 
@@ -58,21 +58,30 @@
 - [x] Write & pass `tests/test_engine_rules_graph_ml.py` (7 tests: anti-leakage, rules, rings/cycles, SHAP additivity, Hard-Negative FPR, inductive GNN bounds/dim guard, Copilot grounding)
 - [x] Gate: `python -m cyberfin.engine.ml_pipeline` (`exit 0`) + `pytest tests/ -v` (`96 passed, 9 third-party warnings, exit 0`) + `python scripts/audit_codebase.py` (`0 issues, exit 0`)
 
-**Gate Status:** COMPLETE — Awaiting `PROCEED TO PHASE 4`.
+**Gate Status:** COMPLETE — Passed (`3db7810`).
+
+---
+
+## Phase 3.5: Precision ML Fix (Decouple GNN Stacking & Temporal Frozen-Seed Audit)
+- [x] Remove `gnn_probability` from `MODEL_FEATURE_COLUMNS` in `cyberfin/engine/ml_pipeline.py` (LightGBM trains strictly on 28 interpretable cyber, velocity, onboarding, and graph features; GraphSAGE remains an independent Layer 2 signal fused inside `scorer.py`)
+- [x] Add `include_frozen_status: bool = True` to `cyberfin/engine/graph_engine.py` and pass `False` for `TRAIN`/`VAL`/`TEST` split graphs so post-cutoff freezes cannot leak backward into `min_hops_to_suspect_or_frozen`
+- [x] Retrain `python -m cyberfin.engine.ml_pipeline` (`cyberfin-v2.1-20261219052552`): `ROC-AUC 0.9993`, `PR-AUC 0.9925`, `F1 0.849`, `Hard-Neg FPR 0.0132` (vs Rule-Only `0.0184`), `5` rings, `3` cycles, `91` cases, clean SHAP led by `in_out_degree_ratio` / `amount_to_income_ratio` / `min_hops_to_suspect_or_frozen` / `outflow_1h` / `cycle_participation_flag` / `betweenness_centrality`
+
+**Gate Status:** COMPLETE — Verified with Phase 4 gate.
 
 ---
 
 ## Phase 4: Production FastAPI Backend, Live Attack Injector, Case Workflow & STR/SAR PDF Engine
-- [ ] Build `cyberfin/api/` mounted by `backend.py`
-- [ ] Real-time ingestion (`POST /api/v1/ingest/transaction`, `/cyber`, WebSocket `/ws/live-feed`)
-- [ ] Live attack simulator (`start`, `stop`, `status`, `POST /api/v1/simulator/inject/{typology}` for all 5 typologies)
-- [ ] Entity 360, graph & ring APIs (`dashboard/summary`, `accounts`, `accounts/{id}`, `rings`, `graph/subgraph`, `ai-brief`)
-- [ ] Case management, freeze/unfreeze, immutable `audit_logs`, `POST /api/v1/ml/retrain`, `GET /api/v1/metrics`
-- [ ] Build `cyberfin/reporting/sar_pdf.py` (pure-Python `reportlab` FIU-IND STR / FinCEN SAR PDF + JSON/CSV bundles)
-- [ ] Write & pass `tests/test_api_e2e.py`
-- [ ] Gate: `pytest tests/ -v` + `python scripts/audit_codebase.py`
+- [x] Build `cyberfin/api/` (`schemas.py`, `ws_manager.py`, `state.py`, `routes_ingest.py`, `routes_simulator.py`, `routes_accounts.py`, `routes_graph.py`, `routes_cases.py`, `routes_ml.py`, `routes_reports.py`) mounted by `backend.py` (`version="2.1.0"`)
+- [x] Real-time ingestion (`POST /api/v1/ingest/transaction`, `POST /api/v1/ingest/cyber`, WebSocket `/ws/live-feed`, legacy SSE `/events` preserved)
+- [x] Live attack simulator (`start`, `stop`, `status`, `POST /api/v1/simulator/inject/{typology}` for all 5 typologies via `cyberfin/simulator/live_stream.py`)
+- [x] Entity 360, graph & ring APIs (`dashboard/summary`, `accounts`, `accounts/{id}`, `rings`, `graph/subgraph`, `accounts/{id}/ai-brief`, `rings/{id}/ai-brief`)
+- [x] Case management, freeze/unfreeze, immutable `audit_logs`, `POST /api/v1/ml/retrain`, `GET /api/v1/ml/metrics`, `GET /api/v1/metrics`
+- [x] Build `cyberfin/reporting/sar_pdf.py` (7-section pure-Python `reportlab` FIU-IND FINnet 2.0 STR / FinCEN SAR PDF, verified `9,682` bytes `%PDF` + JSON bundle + bulk CSV export + `SAR_GENERATED` audit log)
+- [x] Write & pass `tests/test_api_e2e.py` (12 tests, isolated temp DB + temp `models/` copy — live `data/cyberfin.db` & `models/` confirmed unpolluted)
+- [x] Gate: `pytest tests/ -v` (`108 passed, 34 warnings, exit 0`) + `python scripts/audit_codebase.py` (`0 issues, exit 0`)
 
-**Gate Status:** PENDING
+**Gate Status:** COMPLETE — Awaiting `PROCEED TO PHASE 5`.
 
 ---
 

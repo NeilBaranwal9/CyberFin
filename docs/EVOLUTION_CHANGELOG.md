@@ -62,3 +62,29 @@
 - `copilot.py`: Strict JSON Evidence Packet builder + `google-genai` structured investigator brief + grounded deterministic fallback.
 - Wired backwards-compatible facades in `detection_engine.py` (`get_v2_scorer`), `gnn_risk_scorer.py` (loads `models/cyberfin_gnn.pt`), and `gemini_explainer.py` (`generate_grounded_brief`).
 - Added `tests/test_engine_rules_graph_ml.py` (7 tests). All 96 tests pass; `scripts/audit_codebase.py` reports 0 issues across 38 source files.
+
+## Phase 3.5 — Precision ML Fix: Decoupled GraphSAGE & Temporal Frozen-Seed Audit (2026-12-19)
+
+- Removed `gnn_probability` from LightGBM `MODEL_FEATURE_COLUMNS` in `cyberfin/engine/ml_pipeline.py` to eliminate in-sample stacking dominance; LightGBM now trains strictly on 28 interpretable cyber, velocity, onboarding, and graph features while inductive GraphSAGE remains an independent Layer 2 signal fused inside `cyberfin/engine/scorer.py`.
+- Added `include_frozen_status: bool = True` to `cyberfin/engine/graph_engine.py` and set `False` for `TRAIN`/`VAL`/`TEST` split graphs so post-cutoff freezes cannot leak backward into `min_hops_to_suspect_or_frozen`.
+- Retrained model (`cyberfin-v2.1-20261219052552`): `ROC-AUC = 0.9993`, `PR-AUC = 0.9925`, `F1 = 0.849`, `Precision@Top5% = 1.0`, `Recall@1%FPR = 0.981`, `Unseen-Account ROC-AUC = 0.9996` / `PR-AUC = 0.9883`, `GNN Standalone PR-AUC = 1.0`, `Rule-Only Hard-Negative FPR = 0.0184` (`>=50`: `0.0`), `Hybrid Hard-Negative FPR = 0.0132`, `5` rings, `3` cycles, `91` cases.
+- Top-6 SHAP for highest-risk account `ACC_000645` (`final_risk_score = 99.95`, `BLOCK`, `latency_ms = 46.901`): `in_out_degree_ratio (+6.08019)`, `amount_to_income_ratio (+4.90661)`, `min_hops_to_suspect_or_frozen (+2.637)`, `outflow_1h (+1.42073)`, `cycle_participation_flag (+1.34198)`, `betweenness_centrality (+0.91893)`.
+
+## Phase 4 — Production FastAPI Backend, WebSockets, Live Attack Injector, Case Workflow & FIU-IND STR PDF (2026-12-19)
+
+### Modular FastAPI v1 Stack (`cyberfin/api/` + `backend.py`)
+- Updated `backend.py` (`CyberFin Fusion V2 - Real-Time AML & Mule Detection API`, `version="2.1.0"`) to mount 7 modular routers while retaining all legacy endpoints for backwards compatibility.
+- `schemas.py`, `ws_manager.py`, `state.py`: Pydantic v2 schemas, multi-client WebSocket `/ws/live-feed` broadcast manager (ping/pong + clean disconnects), and `PlatformState` supporting isolated test reconfiguration.
+- `routes_ingest.py`: Real-time `POST /api/v1/ingest/transaction` and `POST /api/v1/ingest/cyber` persisting events, scoring via the 4-layer engine, auto-opening/escalating cases at `final_risk_score >= 70`, and broadcasting over `/ws/live-feed` (legacy SSE `/events` preserved).
+- `routes_simulator.py` + `cyberfin/simulator/live_stream.py`: Async background `LiveStreamRunner` (`start`/`stop`/`status`) and `POST /api/v1/simulator/inject/{typology}` supporting all 5 typologies (`dormant_passthrough`, `smurfing_funnel`, `rat_ato`, `circular_layering`, `mule_farm`) routed strictly through real ingestion and scoring.
+- `routes_accounts.py` & `routes_graph.py`: `GET /api/v1/dashboard/summary`, filterable/sortable `GET /api/v1/accounts`, Entity 360 `GET /api/v1/accounts/{account_id}` (with interleaved cyber-financial timeline & ego summary), `GET /api/v1/rings`, `GET /api/v1/graph/subgraph`, and grounded AI brief endpoints (`POST /api/v1/accounts/{account_id}/ai-brief`, `POST /api/v1/rings/{ring_id}/ai-brief`).
+- `routes_cases.py` & `routes_ml.py`: `GET/PATCH /api/v1/cases`, `POST /api/v1/accounts/{account_id}/freeze` & `/unfreeze`, immutable `GET /api/v1/audit-logs`, `GET /api/v1/ml/metrics`, live telemetry `GET /api/v1/metrics`, and analyst-feedback retraining `POST /api/v1/ml/retrain` (bumping `model_version` and appending `MODEL_RETRAINED` to `audit_logs`).
+
+### Compliance Reporting Engine (`cyberfin/reporting/sar_pdf.py` + `routes_reports.py`)
+- Pure-Python `reportlab` 7-section **FIU-IND FINnet 2.0 STR / FinCEN SAR PDF** at `GET /api/v1/reports/str/{account_id}/pdf` (header & 7-working-day SLA, KYC annexure & I4C status, PMLA suspicion mapping & 4-layer fusion breakdown, top-6 SHAP + triggered rules table, interleaved cyber-financial activity log, connected ring summary, and Grounds of Suspicion narrative + audit actions). Verified live on `ACC_000645`: `200`, `application/pdf`, `9,682` bytes, `%PDF` header (Gemini API returned `ClientError` in current env; deterministic grounded fallback succeeded cleanly).
+- Added JSON evidence bundle (`GET /api/v1/reports/str/{account_id}/bundle`) and bulk CSV export (`GET /api/v1/reports/str/export.csv`); every PDF export appends `SAR_GENERATED` to `audit_logs`.
+
+### Verification
+- Added `tests/test_api_e2e.py` (12 tests using isolated temp DB and temp `models/` copy; verified live `data/cyberfin.db` & `models/` unpolluted).
+- Full suite: `pytest tests/ -v` → `108 passed, 34 warnings in 209.22s (0:03:29)`, exit code `0`.
+- Static audit: `python scripts/audit_codebase.py` → `0 issues` across 52 source files, exit code `0`.

@@ -33,8 +33,14 @@ def _to_epoch(ts: Any) -> float:
 class HeterogeneousGraphEngine:
     """NetworkX MultiDiGraph over ACCOUNT, DEVICE, IP, and BENEFICIARY entities."""
 
-    def __init__(self, frames: Dict[str, pd.DataFrame], cutoff_ts: Optional[datetime | pd.Timestamp] = None) -> None:
+    def __init__(
+        self,
+        frames: Dict[str, pd.DataFrame],
+        cutoff_ts: Optional[datetime | pd.Timestamp] = None,
+        include_frozen_status: bool = True,
+    ) -> None:
         self.cutoff_ep = _to_epoch(cutoff_ts) if cutoff_ts is not None else float("inf")
+        self.include_frozen_status = include_frozen_status
         self.graph = nx.MultiDiGraph()
         self.tx_digraph = nx.DiGraph()
         self.account_ids: List[str] = []
@@ -63,7 +69,7 @@ class HeterogeneousGraphEngine:
                 self.account_ids.append(aid)
                 self.graph.add_node(aid, entity_type="ACCOUNT", status=str(r.status))
                 self.tx_digraph.add_node(aid)
-                if str(r.status) == "FROZEN":
+                if self.include_frozen_status and str(r.status) == "FROZEN":
                     self.frozen_accounts.add(aid)
         self.account_ids.sort()
 

@@ -43,7 +43,10 @@ DEFAULT_GNN_PATH = MODELS_DIR / "cyberfin_gnn.pt"
 DEFAULT_METRICS_PATH = MODELS_DIR / "metrics.json"
 
 GNN_FEATURE_COLUMNS: List[str] = list(LAYER1_FEATURE_COLUMNS) + list(GRAPH_FEATURE_COLUMNS)
-MODEL_FEATURE_COLUMNS: List[str] = list(GNN_FEATURE_COLUMNS) + ["gnn_probability"]
+# Phase 3.5: LightGBM trains strictly on the 28 interpretable cyber, velocity, onboarding,
+# and structural graph features. Inductive GraphSAGE remains an independent Layer 2 signal
+# fused inside scorer.py (preventing stacking overfitting and keeping SHAP interpretable).
+MODEL_FEATURE_COLUMNS: List[str] = list(GNN_FEATURE_COLUMNS)
 
 
 def assert_no_leakage(columns: Sequence[str]) -> None:
@@ -213,11 +216,12 @@ def train_pipeline(
     assert train_tx["timestamp"].max() <= val_tx["timestamp"].min()
     assert val_tx["timestamp"].max() <= test_tx["timestamp"].min()
 
-    # Build strict point-in-time feature context + separate split graphs (no future edges in train/val!)
+    # Build strict point-in-time feature context + separate split graphs.
+    # Disable static account status flags so post-cutoff freezes never leak backward into history.
     ctx = FeatureContext(frames)
-    g_train = HeterogeneousGraphEngine(frames, cutoff_ts=t70)
-    g_val = HeterogeneousGraphEngine(frames, cutoff_ts=t85)
-    g_test = HeterogeneousGraphEngine(frames, cutoff_ts=t_end)
+    g_train = HeterogeneousGraphEngine(frames, cutoff_ts=t70, include_frozen_status=False)
+    g_val = HeterogeneousGraphEngine(frames, cutoff_ts=t85, include_frozen_status=False)
+    g_test = HeterogeneousGraphEngine(frames, cutoff_ts=t_end, include_frozen_status=False)
 
     acc_ids, x_tr_nodes, gm_train = _build_node_matrix(ctx, g_train, t70)
     _, x_va_nodes, gm_val = _build_node_matrix(ctx, g_val, t85)
@@ -314,7 +318,17 @@ def train_pipeline(
     rule_hn_scores = df_test["_rule_score"].to_numpy()[hn_mask]
     rule_only_hn_fpr = float((rule_hn_scores >= 22.0).mean()) if hn_mask.any() else 0.0
     rule_only_hn_fpr_at50 = float((rule_hn_scores >= 50.0).mean()) if hn_mask.any() else 0.0
-    hybrid_hn_fpr = float((y_pred[hn_mask] == 1).mean()) if hn_mask.any() else 0.0
+    # Also evaluate decoupled 4-layer hybrid score FPR on Hard Negatives in TEST
+    gnn_te_col = df_test["gnn_probability"].to_numpy()
+    graph_hn_score = np.minimum(
+        100.0,
+        gnn_te_col[hn_mask] * 75.0
+        + 25.0 * (df_test["cycle_participation_flag"].to_numpy()[hn_mask] >= 1.0)
+        + 20.0 * (df_test["shared_device_cluster_size"].to_numpy()[hn_mask] >= 4.0)
+        + 18.0 * (df_test["min_hops_to_suspect_or_frozen"].to_numpy()[hn_mask] <= 1.0),
+    )
+    hybrid_hn_score = 0.20 * rule_hn_scores + 0.25 * graph_hn_score + 0.55 * (test_cal[hn_mask] * 100.0)
+    hybrid_hn_fpr = float((hybrid_hn_score >= 55.0).mean()) if hn_mask.any() else 0.0
 
     # Also report strictly unseen-account test metrics (excluding repeat mule accounts seen in train_tx)
     train_positive_accounts = {
@@ -348,7 +362,7 @@ def train_pipeline(
         )
     }
 
-    version = model_version or f"cyberfin-v2.0-{datetime.now(timezone.utc).strftime('%Y%m%d%H%M')}"
+    version = model_version or f"cyberfin-v2.1-{datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S')}"
     lgbm_file = Path(lgbm_path)
     lgbm_file.parent.mkdir(parents=True, exist_ok=True)
     joblib.dump(

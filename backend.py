@@ -18,6 +18,15 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 
 from api_models import FreezeAccountRequest, TransactionRequest
+from cyberfin.api import (
+    routes_accounts,
+    routes_cases,
+    routes_graph,
+    routes_ingest,
+    routes_ml,
+    routes_reports,
+    routes_simulator,
+)
 from detection_engine_neo4j import CyberFinDetectorNeo4j
 from neo4j_service import get_neo4j_service
 from repositories import AccountRepository
@@ -29,7 +38,14 @@ BASE_DIR = Path(__file__).resolve().parent
 CYBER_CSV = BASE_DIR / "cyber_events.csv"
 TXN_CSV = BASE_DIR / "transactions.csv"
 
-app = FastAPI(title="CyberFin Fusion - Streaming Backend")
+app = FastAPI(title="CyberFin Fusion V2 - Real-Time AML & Mule Detection API", version="2.1.0")
+app.include_router(routes_ingest.router)
+app.include_router(routes_simulator.router)
+app.include_router(routes_accounts.router)
+app.include_router(routes_graph.router)
+app.include_router(routes_cases.router)
+app.include_router(routes_ml.router)
+app.include_router(routes_reports.router)
 
 cors_origins_env = os.getenv("CORS_ORIGINS", "http://localhost:8501,http://127.0.0.1:8501,http://localhost:3000")
 allowed_origins = [o.strip() for o in cors_origins_env.split(",") if o.strip()]
@@ -185,18 +201,25 @@ def stream_events():
 @app.get("/")
 def root():
     return {
-        "service": "CyberFin Fusion Streaming Backend",
+        "service": "CyberFin Fusion V2 Streaming Backend",
         "status": "active",
-        "version": "1.1",
+        "version": "2.1",
         "endpoints": {
-            "stream": "/stream (SSE)",
-            "websocket": "/ws",
-            "stats": "/stats",
-            "graph": "/graph",
-            "freeze_account": "POST /accounts/{account_id}/freeze",
-            "unfreeze_account": "POST /accounts/{account_id}/unfreeze",
-            "process_transaction": "POST /transactions",
-            "demo_suspicious": "POST /transactions/demo-suspicious",
+            "v1_summary": "GET /api/v1/dashboard/summary",
+            "v1_ingest_tx": "POST /api/v1/ingest/transaction",
+            "v1_ingest_cyber": "POST /api/v1/ingest/cyber",
+            "v1_ws_live_feed": "WS /ws/live-feed",
+            "v1_inject": "POST /api/v1/simulator/inject/{typology}",
+            "v1_accounts": "GET /api/v1/accounts",
+            "v1_account_360": "GET /api/v1/accounts/{account_id}",
+            "v1_rings": "GET /api/v1/rings",
+            "v1_subgraph": "GET /api/v1/graph/subgraph",
+            "v1_cases": "GET /api/v1/cases",
+            "v1_audit_logs": "GET /api/v1/audit-logs",
+            "v1_ml_retrain": "POST /api/v1/ml/retrain",
+            "v1_str_pdf": "GET /api/v1/reports/str/{account_id}/pdf",
+            "legacy_stream": "/stream (SSE)",
+            "legacy_stats": "/stats",
         },
     }
 
