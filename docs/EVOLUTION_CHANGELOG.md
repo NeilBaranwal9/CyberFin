@@ -88,3 +88,24 @@
 - Added `tests/test_api_e2e.py` (12 tests using isolated temp DB and temp `models/` copy; verified live `data/cyberfin.db` & `models/` unpolluted).
 - Full suite: `pytest tests/ -v` → `108 passed, 34 warnings in 209.22s (0:03:29)`, exit code `0`.
 - Static audit: `python scripts/audit_codebase.py` → `0 issues` across 52 source files, exit code `0`.
+
+## Phase 5 — Dark-Mode SOC Command Center Dashboard (`cyberfin/ui/` + `dashboard_enhanced.py`) (2026-12-19)
+
+### Modular UI Package (`cyberfin/ui/`)
+- Replaced the 1,531-line light-theme monolith in `dashboard_enhanced.py` with a clean thin entrypoint backed by modular components:
+  - `cyberfin/ui/theme.py`: Dark SOC tokens (`#0B0F19`, `#111827`, `#1F2937`, emerald/amber/rose/cyan semantic accents), monospace formatting, Indian lakh/crore INR formatters, dual UTC/IST timestamps, and strict `html.escape()` helper.
+  - `cyberfin/ui/data_client.py`: Single `CyberFinUIClient` talking to FastAPI (`BACKEND_URL`) when reachable or seamlessly embedding `cyberfin.db`, `cyberfin.engine`, `cyberfin.simulator.live_stream`, and `cyberfin.reporting.sar_pdf` (zero duplicated detection logic; supports `CYBERFIN_DB_PATH`, `CYBERFIN_MODELS_DIR`, and `CYBERFIN_FORCE_EMBEDDED`).
+  - `cyberfin/ui/charts.py`: Dark-transparent Plotly builders for SHAP waterfall, 4-layer score fusion bar, interleaved cyber-financial timeline, risk distribution histogram, ROC/PR curves, confusion matrix heatmap, top-15 global feature importances, and rule hit counts.
+  - `cyberfin/ui/graph_view.py`: Self-contained inline PyVis (`cdn_resources="in_line"`) multi-entity network graph (`ACCOUNT` circles, `DEVICE` purple hexagons, `IP` cyan diamonds, `BENEFICIARY` amber triangles, highlighted rings for `FROZEN`/`CONFIRMED_MULE`/`is_suspect` nodes, and toggleable circular wash-loop edge highlighting).
+  - `cyberfin/ui/views/`: `live_ops.py` (6-KPI ribbon, 5-button attack injector + jump-to-account, live stream), `case_queue.py` (multi-filter queue, SLA badges, bulk CSV export), `entity_360.py` (dynamic risk-sorted picker, KYC/I4C strip, 4-layer gauges, Freeze/Unfreeze, Confirm Mule, False Positive, AI Brief, unnested STR PDF & JSON downloads via `on_click` audit logging, SHAP waterfall, rules, timeline, 1-hop ego graph, AI brief panel), `graph_explorer.py` (ring selector / 1–2 hop ego search, edge/cycle toggles, Ring AI Brief), `ml_governance.py` (`models/metrics.json` diagnostics, typology coverage, Retrain button), `audit_log.py` (action filter, search, JSON payload inspector, CSV export).
+
+### Minor Supporting Backend Enrichments
+- `cyberfin/simulator/live_stream.py`: `inject_attack()` now appends an `ATTACK_INJECTED` record to `audit_logs`.
+- `cyberfin/api/routes_accounts.py`: `build_entity_360(account_id, state=None)` exposes exact `shap_base_value` and `latest_case`.
+- `cyberfin/api/routes_graph.py`: Enriched subgraph nodes with `status`, `risk_score`, and `confirmed_mule` flag from `accounts` / `cases`.
+
+### Verification
+- Added `tests/test_dashboard_ui.py` (4 tests via `streamlit.testing.v1.AppTest` against an isolated temporary copy of `data/cyberfin.db` and `models/`). Fixed Streamlit `1.48.1` `AppTest` `UnknownElement` assertion to verify `proto.id`, `proto.label`, and `proto.disabled is False` for unnested STR PDF & JSON download buttons both before and after account freeze.
+- Full suite: `pytest tests/ -v` → `112 passed, 58 warnings in 229.67s (0:03:49)`, exit code `0`.
+- Static audit: `python scripts/audit_codebase.py` → `0 issues` across 64 source files, exit code `0`.
+- Verified live `data/cyberfin.db` remained unpolluted after all tests.

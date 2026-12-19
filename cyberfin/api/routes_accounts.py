@@ -36,8 +36,8 @@ def _safe_json_loads(raw: Optional[str], default: Any) -> Any:
         return default
 
 
-def build_entity_360(account_id: str) -> Optional[Dict[str, Any]]:
-    state = get_platform_state()
+def build_entity_360(account_id: str, state: Any = None) -> Optional[Dict[str, Any]]:
+    state = state or get_platform_state()
     with session_scope(state.engine) as session:
         acc = session.get(Account, account_id)
         if acc is None:
@@ -159,6 +159,16 @@ def build_entity_360(account_id: str) -> Optional[Dict[str, Any]]:
             "persona": acc.persona,
         }
 
+        shap_base_value = 0.0
+        if state.scorer is not None:
+            import numpy as _np
+
+            ev = state.scorer.explainer.expected_value
+            shap_base_value = round(
+                float(ev[1] if isinstance(ev, (list, _np.ndarray)) and len(_np.atleast_1d(ev)) > 1 else _np.atleast_1d(ev)[0]),
+                5,
+            )
+
         assessment_payload = {
             "final_risk_score": float(ra.final_risk_score) if ra else float(acc.risk_score),
             "rule_score": float(ra.rule_score) if ra else 0.0,
@@ -173,6 +183,7 @@ def build_entity_360(account_id: str) -> Optional[Dict[str, Any]]:
             ),
             "triggered_rules": _safe_json_loads(ra.triggered_rules_json, []) if ra else [],
             "shap_contributions": _safe_json_loads(ra.shap_contributions_json, []) if ra else [],
+            "shap_base_value": shap_base_value,
             "latency_ms": float(ra.latency_ms) if ra else 0.0,
             "model_version": ra.model_version if ra else "unknown",
         }
@@ -181,6 +192,18 @@ def build_entity_360(account_id: str) -> Optional[Dict[str, Any]]:
             select(Case).where(Case.account_id == account_id).order_by(Case.updated_at.desc()).limit(1)
         ).scalars().first()
         cached_brief = _safe_json_loads(case_row.ai_brief_json, None) if case_row else None
+        latest_case = (
+            {
+                "case_id": case_row.case_id,
+                "status": case_row.status,
+                "priority": case_row.priority,
+                "assigned_analyst": case_row.assigned_analyst,
+                "analyst_notes": case_row.analyst_notes,
+                "sla_due_at": case_row.sla_due_at.isoformat() if case_row.sla_due_at else None,
+            }
+            if case_row
+            else None
+        )
 
     ego = state.graph_eng.get_ego_subgraph_payload(account_id, hops=1, max_nodes=40) if state.graph_eng else {"nodes": [], "edges": [], "cycles": []}
     return {
@@ -192,6 +215,7 @@ def build_entity_360(account_id: str) -> Optional[Dict[str, Any]]:
         "ego_summary": {"nodes": len(ego["nodes"]), "edges": len(ego["edges"]), "cycles": len(ego["cycles"])},
         "audit_actions": audit_actions,
         "cached_ai_brief": cached_brief,
+        "latest_case": latest_case,
     }
 
 

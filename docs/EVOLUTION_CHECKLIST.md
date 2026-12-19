@@ -81,17 +81,20 @@
 - [x] Write & pass `tests/test_api_e2e.py` (12 tests, isolated temp DB + temp `models/` copy — live `data/cyberfin.db` & `models/` confirmed unpolluted)
 - [x] Gate: `pytest tests/ -v` (`108 passed, 34 warnings, exit 0`) + `python scripts/audit_codebase.py` (`0 issues, exit 0`)
 
-**Gate Status:** COMPLETE — Awaiting `PROCEED TO PHASE 5`.
+**Gate Status:** COMPLETE — Passed (`6accb3f`, pushed to `origin/feat/cyberfin-v2-evolution`).
 
 ---
 
-## Phase 5: SOC Command Center Dashboard Evolution (`dashboard_enhanced.py`)
-- [ ] Dark-mode SOC design system (slate theme, monospace IDs/IPs/INR, crisp status pills, no fake landing metrics)
-- [ ] 6 complete views: Live Ops Command Center (+ 5-button Attack Injector), Alert & Case Triage Queue, Entity 360 Workbench (+ Plotly SHAP waterfall + interleaved timeline + freeze/unfreeze/STR PDF/AI brief), Interactive Mule Ring & Cycle Graph Explorer (`pyvis`), ML Governance & Hard-Negative Diagnostics (+ Retrain button), Immutable Compliance Audit Log
-- [ ] Write & pass `tests/test_dashboard_ui.py` (`streamlit.testing.v1.AppTest`)
-- [ ] Gate: `pytest tests/ -v` + `python scripts/audit_codebase.py`
+## Phase 5: SOC Command Center Dashboard Evolution (`cyberfin/ui/` + `dashboard_enhanced.py`)
+- [x] Refactor `dashboard_enhanced.py` into a thin entrypoint (116 lines) backed by modular `cyberfin/ui/` (`theme.py`, `data_client.py`, `charts.py`, `graph_view.py`, `views/{live_ops,case_queue,entity_360,graph_explorer,ml_governance,audit_log}.py`)
+- [x] Dark-mode SOC design system (`#0B0F19` canvas, `#111827` cards, `#1F2937` borders, emerald/amber/rose/cyan pills, monospace IDs/IPs/INR/UTC+IST, strict `html.escape()` on all dynamic HTML)
+- [x] Unified `CyberFinUIClient` (auto-connects to FastAPI `BACKEND_URL` when reachable, or embeds the exact same `cyberfin.db`/`engine`/`live_stream`/`sar_pdf` services with zero duplicated detection logic)
+- [x] 6 complete views: Live Ops Command Center (+ 5-button Live Attack Injector & jump-to-account), Alert & Case Triage Queue (+ bulk CSV export), Entity 360 Workbench (+ dynamic risk-sorted picker, 4-layer gauges, Freeze/Unfreeze, Confirm Mule, False Positive, AI Brief, unnested STR PDF & JSON downloads enabled on active/frozen accounts, SHAP waterfall, interleaved timeline, 1-hop ego preview), Mule Ring & Wash-Loop Graph Explorer (PyVis inline HTML, entity shapes, frozen/confirmed rings, cycle highlighting, Ring AI Brief), ML Governance & Hard-Negative Diagnostics (`models/metrics.json` ROC/PR/Confusion Matrix/Feature Importance/Rule Hits/Typology Coverage + Retrain button), Immutable Compliance Audit Log (`ATTACK_INJECTED` logged inside `live_stream.py`)
+- [x] Supporting backend enrichments: `ATTACK_INJECTED` audit log in `live_stream.py`, `shap_base_value` + `latest_case` + optional `state` arg in `routes_accounts.py`, node `status`/`risk_score`/`confirmed_mule` enrichment in `routes_graph.py`
+- [x] Write & pass `tests/test_dashboard_ui.py` (4 tests using `streamlit.testing.v1.AppTest` against isolated temp DB + temp `models/` copy)
+- [x] Gate: `pytest tests/ -v` (`112 passed, 58 warnings, exit 0`) + `python scripts/audit_codebase.py` (`0 issues` across 64 files, `exit 0`) + live `data/cyberfin.db` confirmed unpolluted
 
-**Gate Status:** PENDING
+**Gate Status:** COMPLETE — Awaiting `PROCEED TO PHASE 6`.
 
 ---
 

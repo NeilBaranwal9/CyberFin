@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 import logging
 import random
 import time
@@ -10,7 +11,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Coroutine, Dict, List, Optional
 from uuid import uuid4
 
-from cyberfin.db.models import Account, Device, SuspectRegistry
+from cyberfin.db.models import Account, AuditLog, Device, SuspectRegistry
 from cyberfin.db.session import session_scope
 
 logger = logging.getLogger(__name__)
@@ -232,6 +233,28 @@ async def inject_attack(
     # Refresh rings snapshot so newly injected farms/cycles appear immediately in /api/v1/rings
     state.refresh_rings()
 
+    latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+    with session_scope(engine) as session:
+        session.add(
+            AuditLog(
+                log_id=f"LOG_INJ_{uuid4().hex[:12].upper()}",
+                actor="live_simulator",
+                action="ATTACK_INJECTED",
+                target_id=injected_accounts[0] if injected_accounts else key,
+                details_json=json.dumps(
+                    {
+                        "typology": key,
+                        "injected_accounts": injected_accounts,
+                        "events_processed": events_processed,
+                        "max_risk_score": round(float(max_risk), 2),
+                        "created_case_ids": created_case_ids,
+                        "latency_ms": latency_ms,
+                    }
+                ),
+                created_at=_now_utc(),
+            )
+        )
+
     return {
         "typology": key,
         "injected_accounts": injected_accounts,
@@ -239,7 +262,7 @@ async def inject_attack(
         "max_risk_score": round(float(max_risk), 2),
         "top_shap_features": top_shap[:6],
         "created_case_ids": created_case_ids,
-        "latency_ms": round((time.perf_counter() - t0) * 1000.0, 2),
+        "latency_ms": latency_ms,
     }
 
 
