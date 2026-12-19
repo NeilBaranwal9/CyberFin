@@ -27,7 +27,7 @@ from cyberfin.db.models import (
 )
 from cyberfin.db.session import get_engine, session_scope
 from cyberfin.engine.features import FeatureContext, load_ecosystem_frames
-from cyberfin.engine.gnn_model import predict_gnn_probabilities
+from cyberfin.engine.gnn_model import predict_gnn_probabilities, score_accounts_from_neo4j
 from cyberfin.engine.graph_engine import GRAPH_FEATURE_COLUMNS, HeterogeneousGraphEngine
 from cyberfin.engine.ml_pipeline import (
     DEFAULT_GNN_PATH,
@@ -37,6 +37,7 @@ from cyberfin.engine.ml_pipeline import (
     train_pipeline,
 )
 from cyberfin.engine.scorer import HybridRiskScorer
+from cyberfin.graph.neo4j_store import Neo4jGraphStore
 
 logger = logging.getLogger(__name__)
 
@@ -59,6 +60,7 @@ class PlatformState:
         self,
         engine: Optional[Engine] = None,
         models_dir: Optional[str | Path] = None,
+        neo4j_store: Optional[Neo4jGraphStore] = None,
     ) -> None:
         self._lock = threading.RLock()
         self.engine: Engine = init_database(engine or get_engine())
@@ -67,6 +69,8 @@ class PlatformState:
         self.lgbm_path = base_models / "cyberfin_lgbm.joblib"
         self.gnn_path = base_models / "cyberfin_gnn.pt"
         self.metrics_path = base_models / "metrics.json"
+        self.neo4j_store: Neo4jGraphStore = neo4j_store if neo4j_store is not None else Neo4jGraphStore()
+        self.graph_backend: str = "networkx"
 
         self.scorer: Optional[HybridRiskScorer] = None
         self.frames: Dict[str, Any] = {}
@@ -82,7 +86,12 @@ class PlatformState:
 
         self.reload_artifacts_and_cache()
 
-    def reconfigure(self, engine: Engine, models_dir: Optional[str | Path] = None) -> None:
+    def reconfigure(
+        self,
+        engine: Engine,
+        models_dir: Optional[str | Path] = None,
+        neo4j_store: Optional[Neo4jGraphStore] = None,
+    ) -> None:
         """Rebind runtime state to an isolated DB/models directory (used by E2E tests)."""
         with self._lock:
             self.engine = init_database(engine)
@@ -91,6 +100,8 @@ class PlatformState:
                 self.lgbm_path = self.models_dir / "cyberfin_lgbm.joblib"
                 self.gnn_path = self.models_dir / "cyberfin_gnn.pt"
                 self.metrics_path = self.models_dir / "metrics.json"
+            if neo4j_store is not None:
+                self.neo4j_store = neo4j_store
             self.latencies_ms.clear()
             self.recent_feed.clear()
             self.events_scored_total = 0
@@ -107,6 +118,14 @@ class PlatformState:
             self.ctx = FeatureContext(self.frames)
             self.graph_eng = HeterogeneousGraphEngine(self.frames)
             self.g_metrics = self.graph_eng.compute_account_metrics()
+            self.graph_backend = "networkx"
+            if self.neo4j_store.ensure_available():
+                try:
+                    self.neo4j_store.sync_ecosystem_to_neo4j(self.frames)
+                    self.graph_backend = "neo4j"
+                except Exception as exc:
+                    logger.warning("Neo4j sync failed (%s); falling back to NetworkX.", exc)
+                    self.graph_backend = "networkx"
             self._refresh_gnn_probs()
 
     def _refresh_gnn_probs(self) -> None:
@@ -116,14 +135,27 @@ class PlatformState:
         if self.graph_eng is None or self.ctx is None or not self.graph_eng.account_ids:
             return
         accs = list(self.graph_eng.account_ids)
+        if self.graph_backend == "neo4j" and self.neo4j_store.ensure_available():
+            try:
+                fmap = {a: {**self.ctx.extract_latest_account_features(a), **self.g_metrics.get(a, {})} for a in accs}
+                self.gnn_probs = score_accounts_from_neo4j(
+                    self.neo4j_store,
+                    self.scorer.gnn_model,
+                    self.scorer.gnn_artifact,
+                    GNN_FEATURE_COLUMNS,
+                    fmap,
+                )
+                if self.gnn_probs:
+                    return
+            except Exception as exc:
+                logger.warning("Neo4j GNN bridge failed (%s); falling back to NetworkX.", exc)
+                self.graph_backend = "networkx"
         n2i = {a: i for i, a in enumerate(accs)}
         rows = [
             [float({**self.ctx.extract_latest_account_features(a), **self.g_metrics.get(a, {})}.get(c, 0.0)) for c in GNN_FEATURE_COLUMNS]
             for a in accs
         ]
-        import numpy as _np
-
-        mat = _np.nan_to_num(_np.asarray(rows, dtype=_np.float32), nan=0.0, posinf=0.0, neginf=0.0)
+        mat = np.nan_to_num(np.asarray(rows, dtype=np.float32), nan=0.0, posinf=0.0, neginf=0.0)
         try:
             probs = predict_gnn_probabilities(
                 self.scorer.gnn_model,

@@ -58,5 +58,6 @@ def operational_metrics():
         "alerts_triggered_total": state.alerts_triggered_total,
         **lat,
         "model_version": metrics.get("model_version", "unknown"),
+        "graph_backend": state.graph_backend,
         "simulator_running": get_runner().is_running,
     }

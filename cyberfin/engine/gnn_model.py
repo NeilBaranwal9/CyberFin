@@ -224,3 +224,87 @@ def predict_gnn_probabilities(
     with torch.no_grad():
         probs = torch.sigmoid(model(xt, ei)).numpy()
     return np.clip(probs.astype(np.float64), 0.0, 1.0)
+
+
+def _add_group_clique_pairs(
+    edge_set: set[Tuple[int, int]],
+    groups: Sequence[Sequence[str]],
+    node_to_idx: Dict[str, int],
+) -> None:
+    for group in groups:
+        if not (2 <= len(group) <= 30):
+            continue
+        idxs = [node_to_idx[a] for a in group if a in node_to_idx]
+        for i in range(len(idxs)):
+            for j in range(i + 1, len(idxs)):
+                edge_set.add((idxs[i], idxs[j]))
+                edge_set.add((idxs[j], idxs[i]))
+
+
+def extract_graph_from_neo4j(
+    store: Any,
+    feature_columns: Optional[Sequence[str]] = None,
+    feature_map: Optional[Dict[str, Dict[str, float]]] = None,
+    cutoff_ts: Optional[datetime] = None,
+) -> Dict[str, Any]:
+    """Extract live Account adjacency and aligned feature tensor from Neo4j for GraphSAGE."""
+    cutoff_ep: Optional[float] = None
+    if cutoff_ts is not None:
+        dt = cutoff_ts if cutoff_ts.tzinfo else cutoff_ts.replace(tzinfo=timezone.utc)
+        cutoff_ep = dt.timestamp()
+
+    snap = store.fetch_gnn_snapshot(cutoff_ep=cutoff_ep)
+    account_ids = sorted(str(a) for a in snap.get("account_ids", []))
+    node_to_idx = {aid: i for i, aid in enumerate(account_ids)}
+
+    edge_set: set[Tuple[int, int]] = set()
+    for src, dst in snap.get("tx_edges", []):
+        if src in node_to_idx and dst in node_to_idx and src != dst:
+            si, di = node_to_idx[src], node_to_idx[dst]
+            edge_set.add((si, di))
+            edge_set.add((di, si))
+    _add_group_clique_pairs(edge_set, snap.get("shared_dev_groups", []), node_to_idx)
+    _add_group_clique_pairs(edge_set, snap.get("shared_ip_groups", []), node_to_idx)
+    edges = sorted(edge_set)
+
+    x_matrix: Optional[np.ndarray] = None
+    if feature_columns is not None:
+        cols = list(feature_columns)
+        fmap = feature_map or {}
+        if account_ids:
+            rows = [[float(fmap.get(aid, {}).get(c, 0.0)) for c in cols] for aid in account_ids]
+            x_matrix = np.nan_to_num(np.asarray(rows, dtype=np.float32), nan=0.0, posinf=0.0, neginf=0.0)
+        else:
+            x_matrix = np.zeros((0, len(cols)), dtype=np.float32)
+
+    return {
+        "account_ids": account_ids,
+        "node_to_idx": node_to_idx,
+        "edges": edges,
+        "edge_index": _edge_list_to_tensor(edges),
+        "x_matrix": x_matrix,
+        "feature_columns": list(feature_columns) if feature_columns is not None else [],
+    }
+
+
+def score_accounts_from_neo4j(
+    store: Any,
+    model: InductiveGraphSAGE,
+    artifact: Dict[str, Any],
+    feature_columns: Sequence[str],
+    feature_map: Dict[str, Dict[str, float]],
+    cutoff_ts: Optional[datetime] = None,
+) -> Dict[str, float]:
+    """Pull live graph topology from Neo4j and score all Account nodes with GraphSAGE."""
+    extracted = extract_graph_from_neo4j(
+        store=store,
+        feature_columns=feature_columns,
+        feature_map=feature_map,
+        cutoff_ts=cutoff_ts,
+    )
+    acc_ids = extracted["account_ids"]
+    x_mat = extracted["x_matrix"]
+    if not acc_ids or x_mat is None or x_mat.shape[0] == 0:
+        return {}
+    probs = predict_gnn_probabilities(model, artifact, feature_columns, x_mat, extracted["edges"])
+    return {aid: float(probs[i]) for i, aid in enumerate(acc_ids)}

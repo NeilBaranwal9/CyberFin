@@ -1,6 +1,7 @@
 """Layer 2: Heterogeneous Entity Graph, Louvain Mule Rings, and Circular Layering Cycle Detection."""
 from __future__ import annotations
 
+import logging
 from collections import defaultdict, deque
 from datetime import datetime, timezone
 from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
@@ -8,6 +9,8 @@ from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 import community.community_louvain as community_louvain
 import networkx as nx
 import pandas as pd
+
+logger = logging.getLogger(__name__)
 
 GRAPH_FEATURE_COLUMNS: List[str] = [
     "pagerank",
@@ -440,3 +443,38 @@ class HeterogeneousGraphEngine:
         ]
         cycles = [c for c in self.detect_circular_cycles() if any(n in visited for n in c["nodes"])]
         return {"nodes": nodes, "edges": edges, "cycles": cycles}
+
+    def detect_cycles_dual(
+        self,
+        neo4j_store: Any = None,
+        min_len: int = 3,
+        max_len: int = 6,
+        max_span_minutes: float = 45.0,
+    ) -> Tuple[List[Dict[str, Any]], str]:
+        """Run wash-loop detection on live Neo4j when reachable, else fall back to NetworkX."""
+        if neo4j_store is not None and neo4j_store.ensure_available():
+            try:
+                cycles = neo4j_store.detect_circular_wash_loops(
+                    min_len=min_len,
+                    max_len=max_len,
+                    max_span_minutes=max_span_minutes,
+                )
+                return cycles, "neo4j"
+            except (OSError, RuntimeError, ValueError) as exc:
+                logger.warning("Neo4j wash-loop query failed (%s); falling back to NetworkX.", type(exc).__name__)
+        return self.detect_circular_cycles(min_len=min_len, max_len=max_len, max_span_minutes=max_span_minutes), "networkx"
+
+    def get_ego_subgraph_dual(
+        self,
+        account_id: str,
+        hops: int = 2,
+        max_nodes: int = 120,
+        neo4j_store: Any = None,
+    ) -> Tuple[Dict[str, Any], str]:
+        """Fetch ego subgraph from live Neo4j when reachable, else fall back to NetworkX."""
+        if neo4j_store is not None and neo4j_store.ensure_available():
+            try:
+                return neo4j_store.get_ego_subgraph(account_id, hops=hops, max_nodes=max_nodes), "neo4j"
+            except (OSError, RuntimeError, ValueError) as exc:
+                logger.warning("Neo4j ego-subgraph query failed (%s); falling back to NetworkX.", type(exc).__name__)
+        return self.get_ego_subgraph_payload(account_id, hops=hops, max_nodes=max_nodes), "networkx"

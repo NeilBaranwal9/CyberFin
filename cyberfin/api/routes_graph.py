@@ -95,8 +95,9 @@ def build_ring_subgraph_payload(state: Any, ring_id: str) -> Optional[dict[str, 
         for u, v, d in geng.graph.edges(data=True)
         if u in node_ids and v in node_ids
     ]
-    cycles = [c for c in geng.detect_circular_cycles() if any(n in node_ids for n in c["nodes"])]
-    return {"ring_id": ring_id, "nodes": nodes, "edges": edges, "cycles": cycles}
+    cycles, _backend = geng.detect_cycles_dual(neo4j_store=state.neo4j_store)
+    cycles = [c for c in cycles if any(n in node_ids for n in c["nodes"])]
+    return {"ring_id": ring_id, "graph_backend": state.graph_backend, "nodes": nodes, "edges": edges, "cycles": cycles}
 
 
 def enrich_ego_subgraph_payload(state: Any, payload: dict[str, Any]) -> dict[str, Any]:
@@ -131,7 +132,15 @@ def get_subgraph(
         return res
     if not account_id:
         raise HTTPException(status_code=400, detail="Provide either account_id or ring_id")
-    return enrich_ego_subgraph_payload(state, state.graph_eng.get_ego_subgraph_payload(account_id, hops=hops, max_nodes=max_nodes))
+    ego, backend_used = state.graph_eng.get_ego_subgraph_dual(
+        account_id,
+        hops=hops,
+        max_nodes=max_nodes,
+        neo4j_store=state.neo4j_store if state.graph_backend == "neo4j" else None,
+    )
+    enriched = enrich_ego_subgraph_payload(state, ego)
+    enriched["graph_backend"] = backend_used
+    return enriched
 
 
 @router.post("/rings/{ring_id}/ai-brief")

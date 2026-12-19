@@ -258,6 +258,7 @@ def dashboard_summary():
         "model_version": metrics.get("model_version", "unknown"),
         "model_pr_auc": metrics.get("pr_auc", 0.0),
         "model_roc_auc": metrics.get("roc_auc", 0.0),
+        "graph_backend": state.graph_backend,
         **lat,
     }
 
