@@ -20,7 +20,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from cyberfin.db.init_db import init_database  # noqa: E402
-from cyberfin.db.models import Account  # noqa: E402
+from cyberfin.db.models import Account, MuleRing, RiskAssessment  # noqa: E402
 from cyberfin.db.session import get_engine, session_scope  # noqa: E402
 
 
@@ -44,6 +44,22 @@ def _models_ready() -> bool:
     return all((models_dir / name).exists() for name in required)
 
 
+def _has_scored_assessments() -> bool:
+    try:
+        engine = get_engine()
+        with session_scope(engine) as session:
+            scored_cnt = session.execute(
+                select(func.count(RiskAssessment.assessment_id)).where(
+                    RiskAssessment.model_version != "phase2-bootstrap-rules"
+                )
+            ).scalar_one()
+            ring_cnt = session.execute(select(func.count(MuleRing.ring_id))).scalar_one()
+            return int(scored_cnt or 0) > 0 and int(ring_cnt or 0) >= 5
+    except Exception as exc:
+        print(f"[bootstrap] Assessment check triggered re-score ({type(exc).__name__}: {exc})")
+        return False
+
+
 def _run(cmd: list[str]) -> None:
     print(f"[bootstrap] Running: {' '.join(cmd)}", flush=True)
     subprocess.run(cmd, cwd=str(REPO_ROOT), check=True)
@@ -63,8 +79,18 @@ def main() -> int:
 
     if not _models_ready():
         _run([sys.executable, "-m", "cyberfin.engine.ml_pipeline"])
+    elif not _has_scored_assessments():
+        print("[bootstrap] Scoring freshly seeded database with trained 4-layer models...", flush=True)
+        from cyberfin.engine.scorer import score_and_persist_ecosystem
+
+        summary = score_and_persist_ecosystem()
+        print(
+            f"[bootstrap] Scored {summary['accounts_scored']} accounts, "
+            f"{summary['rings_detected']} rings, {summary['cases_opened']} cases "
+            f"({summary['model_version']})."
+        )
     else:
-        print("[bootstrap] Model artifacts already present — skipping training.")
+        print("[bootstrap] Model artifacts and scored assessments already present — skipping training.")
 
     print("[bootstrap] CyberFin V2 ready.")
     return 0
