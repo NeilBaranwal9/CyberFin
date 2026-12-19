@@ -101,3 +101,7 @@ dmypy.json
 
 # Cython debug symbols
 cython_debug/
+
+!.streamlit/
+.streamlit/*
+!.streamlit/config.toml
