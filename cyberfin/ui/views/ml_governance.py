@@ -33,7 +33,7 @@ def render(client: CyberFinUIClient, summary: Optional[Dict[str, Any]] = None) -
     st.markdown(
         render_top_command_bar(
             "ML Governance",
-            "Verified chronological holdout metrics from models/metrics.json — zero synthetic placeholders.",
+            "Chronological holdout metrics from models/metrics.json.",
             mode_label=client.mode_label,
             model_version=model_ver,
             p95_latency_ms=float(summary.get("p95_latency_ms", 0.0)),
@@ -82,7 +82,7 @@ def render(client: CyberFinUIClient, summary: Optional[Dict[str, Any]] = None) -
                 {"label": "Unseen PR-AUC", "value": f"{float(metrics.get('unseen_account_pr_auc', 0.0)):.4f}", "sub": f"{metrics.get('unseen_account_test_count', 0):,} tx"},
                 {"label": "GraphSAGE PR-AUC", "value": f"{float(metrics.get('gnn_standalone_pr_auc', 0.0)):.4f}", "sub": "Layer 2 standalone"},
                 {"label": "Recall @ 1% FPR", "value": f"{float(metrics.get('recall_at_1pct_fpr', 0.0)) * 100:.1f}%", "sub": f"Threshold {float(metrics.get('decision_threshold', 0.0)):.3f}"},
-                {"label": "Hard-Neg FPR", "value": f"{rule_fpr:.2f}% -> {hyb_fpr:.2f}%", "sub": f"{hyb_fpr - rule_fpr:+.2f} pp vs rules", "tone": "healthy" if hyb_fpr <= rule_fpr else "warning"},
+                {"label": "Hard-Neg FPR", "value": f"{rule_fpr:.2f}→{hyb_fpr:.2f}%", "sub": f"{hyb_fpr - rule_fpr:+.2f} pp vs rules", "tone": "healthy" if hyb_fpr <= rule_fpr else "warning"},
             ]
         ),
         unsafe_allow_html=True,
@@ -91,15 +91,12 @@ def render(client: CyberFinUIClient, summary: Optional[Dict[str, Any]] = None) -
     # Uniform 2x2 Analytical Grid (all charts 340px, zero modebars)
     r1_a, r1_b = st.columns(2, gap="medium")
     with r1_a:
-        st.markdown('<div class="ob-panel" style="padding:10px 12px;">', unsafe_allow_html=True)
         st.plotly_chart(
             build_confusion_matrix_chart(metrics.get("confusion_matrix", [])),
             use_container_width=True,
             config=PLOTLY_CONFIG,
         )
-        st.markdown("</div>", unsafe_allow_html=True)
     with r1_b:
-        st.markdown('<div class="ob-panel" style="padding:10px 12px;">', unsafe_allow_html=True)
         st.plotly_chart(
             build_dual_curves_chart(
                 metrics.get("roc_curve", []),
@@ -110,25 +107,20 @@ def render(client: CyberFinUIClient, summary: Optional[Dict[str, Any]] = None) -
             use_container_width=True,
             config=PLOTLY_CONFIG,
         )
-        st.markdown("</div>", unsafe_allow_html=True)
 
     r2_a, r2_b = st.columns(2, gap="medium")
     with r2_a:
-        st.markdown('<div class="ob-panel" style="padding:10px 12px;">', unsafe_allow_html=True)
         st.plotly_chart(
             build_feature_importance_chart(metrics.get("global_feature_importance", {}), top_n=15),
             use_container_width=True,
             config=PLOTLY_CONFIG,
         )
-        st.markdown("</div>", unsafe_allow_html=True)
     with r2_b:
-        st.markdown('<div class="ob-panel" style="padding:10px 12px;">', unsafe_allow_html=True)
         st.plotly_chart(
             build_horizontal_bar_chart(metrics.get("rule_hit_counts", {}), "Active rule hit distribution", color="#52525B"),
             use_container_width=True,
             config=PLOTLY_CONFIG,
         )
-        st.markdown("</div>", unsafe_allow_html=True)
 
     # Typology Detection & Hard-Negative Coverage Table
     coverage = client.get_typology_coverage()

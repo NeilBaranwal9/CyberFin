@@ -130,7 +130,7 @@ def main() -> None:
             '<div class="ob-mono" style="font-size:0.70rem;color:#A1A1AA;line-height:1.75;">'
             f'<div style="display:flex;justify-content:space-between;gap:8px;"><span>Model</span><span style="color:#E4E4E7;overflow:hidden;text-overflow:ellipsis;">{esc(model_ver[-14:] if len(model_ver) > 14 else model_ver)}</span></div>'
             f'<div style="display:flex;justify-content:space-between;"><span>p95 Lat</span><span style="color:#F4F4F5;">{p95_val:.1f} ms</span></div>'
-            f'<div style="display:flex;justify-content:space-between;"><span>Critical</span><span style="color:#F87171;">{open_crit_count}</span></div>'
+            f'<div style="display:flex;justify-content:space-between;"><span>Crit Cases</span><span style="color:#F87171;">{open_crit_count}</span></div>'
             '</div></div>',
             unsafe_allow_html=True,
         )

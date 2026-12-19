@@ -15,7 +15,12 @@ from cyberfin.ui.components import (
     render_top_command_bar,
 )
 from cyberfin.ui.data_client import CyberFinUIClient
-from cyberfin.ui.formatters import format_detection_method, format_inr, format_typology
+from cyberfin.ui.formatters import (
+    format_detection_method,
+    format_detection_method_short,
+    format_inr,
+    format_typology,
+)
 from cyberfin.ui.graph_view import render_subgraph_html
 from cyberfin.ui.theme import esc, risk_tone
 
@@ -111,9 +116,9 @@ def render(client: CyberFinUIClient, summary: Optional[Dict[str, Any]] = None) -
             shared_ips = selected_ring.get("shared_ips", [])
             st.markdown(
                 '<div class="ob-panel">'
-                '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">'
+                '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;">'
                 f'<span class="ob-mono" style="font-size:0.9rem;font-weight:600;color:#F4F4F5;">{esc(selected_ring["ring_id"])}</span>'
-                f'{render_status_pill(format_detection_method(selected_ring["detection_method"]), risk_tone(r_score))}'
+                f'{render_status_pill(format_detection_method_short(selected_ring["detection_method"]), risk_tone(r_score))}'
                 '</div>'
                 f'<div style="margin-bottom:10px;">{render_risk_meter(r_score, width_px=120)}</div>'
                 f'{render_dossier_kv([("Total Volume", format_inr(float(selected_ring["total_volume"]))), ("Members", str(selected_ring["size"])), ("Shared Devices", str(len(shared_devs))), ("Shared IPs", str(len(shared_ips)))], columns=2)}'

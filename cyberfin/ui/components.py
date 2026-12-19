@@ -42,8 +42,8 @@ def render_top_command_bar(
         meta_parts.append(right_extra_html)
     return (
         '<div class="ob-topbar">'
-        f'<div style="min-width:0;"><p class="ob-title">{esc(title)}</p><p class="ob-subtitle">{esc(subtitle)}</p></div>'
-        f'<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">{"".join(meta_parts)}</div>'
+        f'<div style="min-width:0;flex:1;"><p class="ob-title">{esc(title)}</p><p class="ob-subtitle">{esc(subtitle)}</p></div>'
+        f'<div style="display:flex;align-items:center;gap:6px;flex-wrap:nowrap;flex-shrink:0;">{"".join(meta_parts)}</div>'
         '</div>'
     )
 

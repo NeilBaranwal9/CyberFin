@@ -131,3 +131,26 @@
 - `python scripts/audit_codebase.py`: `0 issues` across `66` source Python files, `requirements.txt`, and `6` companion docs (`exit 0`).
 - `python scripts/benchmark.py`: `exit 0`.
 - `pytest tests/ -v --tb=short`: `112 passed, 58 warnings in 228.60s (0:03:48)` (`exit 0`).
+
+## Phases R1–R3 — Obsidian Intelligence Terminal UI Redesign & Playwright Visual QA (2026-12-19)
+
+### Phase R1 (`aa6777e`) — Design System Foundation
+- Loaded `unslop`, `ui-ux-pro-max`, `impeccable` (+ `craft-floor.md`), and `taste-skill` design rules and applied the Obsidian Carbon palette (`#09090B` / `#111114` / `#18181B`, hairline `1px rgba(255,255,255,0.08)` borders, surgical semantic `#E5484D` / `#F5A524` / `#30A46C` accents, `Inter` + `JetBrains Mono` with `tabular-nums`, inline monochrome Lucide SVGs).
+- Added `cyberfin/ui/formatters.py` (human-readable labels for all 28 features, 13 rules, typologies, cyber events, KYC tiers, channels, statuses, audit summaries, Indian `₹` formatting, dual UTC/IST timestamps, relative deltas) and `cyberfin/ui/components.py` (`render_top_command_bar`, `render_kpi_strip`, `render_risk_meter`, `render_risk_arc_gauge`, `render_section_header`, `render_empty_state`, `render_dossier_kv`, `layer_bar_row`).
+- Upgraded `cyberfin/ui/charts.py` (`PLOTLY_CONFIG = {"displayModeBar": False, "responsive": True}`, transparent canvas, `build_dual_curves_chart`) and `cyberfin/ui/graph_view.py` (seamless `#09090B` PyVis canvas, floating legend, damped physics disabling after stabilization).
+
+### Phase R2 (`1c68414`) — Shell & All 6 Views
+- Rebuilt `dashboard_enhanced.py` (`248px` flat left rail with SVG icons, active `2px` bar, live open-critical badge, telemetry footer) and redesigned all 6 views under `cyberfin/ui/views/` with zero emojis, zero raw `st.metric`/`st.radio`/`st.json`, zero raw snake_case leaks, and expanded `tests/test_dashboard_ui.py` (5 tests).
+
+### Phase R3 — Live Headless Playwright Visual Audit & Polish
+- Audited all 6 views at `1440×900` and `1280×800` in headless Chrome against an isolated temp copy of `data/cyberfin.db` plus the live **RAT Account Takeover → Inspect Caught Account → Entity 360** flow.
+- **Pass 1 & 2 defects caught and fixed:**
+  - Fixed double `}}` syntax bug in `build_sidebar_nav_css` that had suppressed sidebar SVG icons and the crimson `82` critical-case badge.
+  - Fixed dark-on-dark active sidebar `<p>`/`<span>` text contrast.
+  - Fixed `.stButton button` / `.stDownloadButton button` descendant selectors so `help=` tooltip wrappers (`stTooltipHoverTarget`) no longer exposed default coral-red primary or white-on-white button states; added `.streamlit/config.toml` dark theme (`primaryColor = "#30A46C"`, `backgroundColor = "#09090B"`) eliminating coral-red defaults at frame zero.
+  - Removed buggy `[data-baseweb="checkbox"]` label selector that colored toggle label text boxes green instead of the switch track.
+  - Replaced split `st.markdown('<div class="ob-panel">')` wrappers around `st.plotly_chart` with direct `[data-testid="stPlotlyChart"]` styling (removed empty rounded header strips above charts).
+  - Fixed SHAP waterfall top/bottom label clipping via explicit padded trajectory `yaxis.range`; separated `Hold 50` / `Case 70` histogram annotations.
+  - Fixed `ob-topbar` pill wrapping, `ML Governance` Hard-Neg FPR single-line formatting (`1.84→1.32%`), `Network Graph` `RING_000` / `Shared Infra` badge collision + Barnes-Hut `avoidOverlap: 0.85`, `SIMULATOR_SEED_COMPLETE` audit summary, `Live Ops` KPI label width, `Entity 360` single-line `Download STR (PDF)` toolbar (`a5=1.62`), and `1280×800` horizontal table fit in `Live Operations` and `Case Queue`.
+- **Pass 3 result:** **12/12 `OK`** across `1440×900` and `1280×800` — `0` page errors, `0` console errors, `0` failed requests, `0` horizontal overflows, `0` wrapped buttons, `0` clipped labels, `0` raw leaks/emojis, interactive flow passed (`ACC_RAT_DC7AAF`, peak risk `78.82`, `12,503 ms`).
+- **Final Gate:** `audit_codebase.py` → `0 issues` across `68` source files, `requirements.txt`, and `6` companion docs (`exit 0`); `pytest tests/ -v --tb=short` → `113 passed, 56 warnings in 185.14s (0:03:05)` (`exit 0`); temp dir deleted; live `data/cyberfin.db` unpolluted.

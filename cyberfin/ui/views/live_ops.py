@@ -51,27 +51,35 @@ def _render_live_ledger_html(events: list[Dict[str, Any]]) -> str:
         amt = float(e.get("amount", 0.0))
         amt_txt = format_inr(amt) if amt > 0 else "—"
         dec = str(e.get("decision", "ALLOW")).upper()
-        sig_txt = format_signal_list(str(e.get("signals", "")))
-        if len(sig_txt) > 36:
-            sig_txt = sig_txt[:34] + "…"
+        sig_full = format_signal_list(str(e.get("signals", "")))
+        sig_short = sig_full.split(" · ")[0]
+        sig_txt = sig_short if len(sig_short) <= 15 else sig_short[:13] + "…"
+        ts_full = format_dual_ts(e.get("timestamp"))
+        ts_parts = ts_full.split(" · ")
+        ts_top = ts_parts[0].replace(" UTC", "") if ts_parts else ts_full
+        ts_bot = ts_parts[1] if len(ts_parts) > 1 else ""
+        ts_cell = (
+            f'<div class="ob-mono" style="font-size:0.66rem;color:#A1A1AA;line-height:1.2;">{esc(ts_top)}</div>'
+            f'<div class="ob-mono" style="font-size:0.62rem;color:#71717A;line-height:1.2;">{esc(ts_bot)}</div>'
+        )
         rows_html.append(
             "<tr>"
-            f'<td class="ob-mono" style="color:#8A8A94;font-size:0.73rem;white-space:nowrap;">{esc(format_dual_ts(e.get("timestamp")))}</td>'
-            f'<td class="ob-mono" style="color:#F4F4F5;font-size:0.78rem;white-space:nowrap;">{esc(e.get("account_id", ""))}</td>'
+            f'<td style="white-space:nowrap;">{ts_cell}</td>'
+            f'<td class="ob-mono" style="color:#F4F4F5;font-size:0.70rem;white-space:nowrap;">{esc(e.get("account_id", ""))}</td>'
             f'<td>{render_status_pill(channel_lbl, "focus" if kind == "CYBER" else "neutral")}</td>'
-            f'<td class="ob-mono" style="text-align:right;white-space:nowrap;color:#E4E4E7;">{esc(amt_txt)}</td>'
-            f'<td>{render_risk_meter(float(e.get("risk_score", 0.0)), width_px=56)}</td>'
+            f'<td class="ob-mono" style="text-align:right;white-space:nowrap;color:#E4E4E7;font-size:0.70rem;">{esc(amt_txt)}</td>'
+            f'<td>{render_risk_meter(float(e.get("risk_score", 0.0)), width_px=26)}</td>'
             f'<td>{render_status_pill(format_status(dec), status_tone(dec))}</td>'
-            f'<td style="color:#A1A1AA;font-size:0.76rem;max-width:210px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">{esc(sig_txt)}</td>'
+            f'<td title="{esc(sig_full)}" style="color:#A1A1AA;font-size:0.68rem;white-space:nowrap;">{esc(sig_txt)}</td>'
             "</tr>"
         )
     return (
         '<div class="ob-table-wrap" style="max-height:420px;overflow-y:auto;">'
         '<table class="ob-table">'
         '<thead><tr>'
-        '<th>Timestamp (UTC / IST)</th><th>Account ID</th><th>Channel</th>'
-        '<th style="text-align:right;">Amount</th><th>Risk Score</th>'
-        '<th>Decision</th><th>Primary Signal</th>'
+        '<th>Time</th><th>Account</th><th>Rail</th>'
+        '<th style="text-align:right;">Amount</th><th>Risk</th>'
+        '<th>Action</th><th>Signal</th>'
         '</tr></thead>'
         f'<tbody>{"".join(rows_html)}</tbody></table></div>'
     )
@@ -82,7 +90,7 @@ def render(client: CyberFinUIClient, summary: Optional[Dict[str, Any]] = None) -
     st.markdown(
         render_top_command_bar(
             "Live Operations",
-            "Real-time cyber-financial fusion stream, portfolio risk posture, and adversarial pipeline testing.",
+            "Cyber-financial fusion stream and adversarial testing.",
             mode_label=client.mode_label,
             model_version=str(summary.get("model_version", "")),
             p95_latency_ms=float(summary.get("p95_latency_ms", 0.0)),
@@ -93,19 +101,19 @@ def render(client: CyberFinUIClient, summary: Optional[Dict[str, Any]] = None) -
     st.markdown(
         render_kpi_strip(
             [
-                {"label": "Monitored Accounts", "value": f"{summary['total_accounts']:,}", "sub": f"{summary['frozen_accounts']} frozen"},
+                {"label": "Accounts", "value": f"{summary['total_accounts']:,}", "sub": f"{summary['frozen_accounts']} frozen"},
                 {"label": "Critical Alerts", "value": f"{summary['critical_alerts']}", "sub": f"{summary['high_alerts']} elevated", "tone": "critical" if summary["critical_alerts"] > 0 else "healthy"},
                 {"label": "Open Cases", "value": f"{summary['open_cases']}", "sub": "Triage active"},
-                {"label": "Active Mule Rings", "value": f"{summary['active_mule_rings']}", "sub": "Louvain + cycles", "tone": "warning" if summary["active_mule_rings"] > 0 else "healthy"},
-                {"label": "Blocked Volume", "value": format_inr_compact(summary["blocked_volume_inr"]), "sub": "Cumulative INR"},
-                {"label": "Model Test PR-AUC", "value": f"{summary['model_pr_auc']:.4f}", "sub": f"ROC {summary['model_roc_auc']:.4f}", "tone": "healthy"},
+                {"label": "Mule Rings", "value": f"{summary['active_mule_rings']}", "sub": "Louvain + cycles", "tone": "warning" if summary["active_mule_rings"] > 0 else "healthy"},
+                {"label": "Blocked Vol", "value": format_inr_compact(summary["blocked_volume_inr"]), "sub": "Cumulative INR"},
+                {"label": "Test PR-AUC", "value": f"{summary['model_pr_auc']:.4f}", "sub": f"ROC {summary['model_roc_auc']:.4f}", "tone": "healthy"},
             ]
         ),
         unsafe_allow_html=True,
     )
 
     # Asymmetric 2-column command workspace
-    col_left, col_right = st.columns([2.1, 1.0], gap="medium")
+    col_left, col_right = st.columns([2.55, 0.98], gap="medium")
 
     with col_left:
         st.markdown(

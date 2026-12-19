@@ -62,7 +62,7 @@ def render(client: CyberFinUIClient, summary: Optional[Dict[str, Any]] = None) -
     st.markdown(
         render_top_command_bar(
             "Audit Ledger",
-            "Append-only compliance record of freezes, dispositions, STR exports, simulations, and model retrains.",
+            "Append-only compliance trail of actions and model retrains.",
             mode_label=client.mode_label,
             model_version=str(summary.get("model_version", "")),
             p95_latency_ms=float(summary.get("p95_latency_ms", 0.0)),

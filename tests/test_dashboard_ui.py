@@ -75,9 +75,9 @@ def test_dashboard_boots_and_navigates_all_six_views(isolated_ui_env: Path) -> N
 
     # Verify Obsidian KPI strip is populated with live data
     joined_md = "\n".join(m.value for m in at.markdown)
-    assert "Monitored Accounts" in joined_md
-    assert "Active Mule Rings" in joined_md
-    assert "Model Test PR-AUC" in joined_md
+    assert "Accounts" in joined_md
+    assert "Mule Rings" in joined_md
+    assert "Test PR-AUC" in joined_md
     assert "Adversarial Injector" in joined_md
 
     # Navigate across all 6 flat sidebar navigation views
@@ -138,8 +138,8 @@ def test_entity_360_freeze_disposition_ai_brief_and_audit(isolated_ui_env: Path)
 
     # Verify unnested STR PDF & JSON download buttons exist & are enabled BEFORE freeze
     dl_before = {el.proto.label: (el.proto.id, bool(el.proto.disabled)) for el in at.get("download_button")}
-    assert dl_before.get("Download FIU-IND STR (PDF)", ("", True))[0].endswith(f"-dl_str_pdf_{selected_acc}")
-    assert dl_before["Download FIU-IND STR (PDF)"][1] is False
+    assert dl_before.get("Download STR (PDF)", ("", True))[0].endswith(f"-dl_str_pdf_{selected_acc}")
+    assert dl_before["Download STR (PDF)"][1] is False
     assert dl_before.get("Export JSON", ("", True))[0].endswith(f"-dl_str_json_{selected_acc}")
     assert dl_before["Export JSON"][1] is False
 
@@ -152,8 +152,8 @@ def test_entity_360_freeze_disposition_ai_brief_and_audit(isolated_ui_env: Path)
 
     # STR PDF download button must stay rendered and enabled on FROZEN accounts
     dl_after = {el.proto.label: (el.proto.id, bool(el.proto.disabled)) for el in at.get("download_button")}
-    assert dl_after.get("Download FIU-IND STR (PDF)", ("", True))[0].endswith(f"-dl_str_pdf_{selected_acc}")
-    assert dl_after["Download FIU-IND STR (PDF)"][1] is False
+    assert dl_after.get("Download STR (PDF)", ("", True))[0].endswith(f"-dl_str_pdf_{selected_acc}")
+    assert dl_after["Download STR (PDF)"][1] is False
     assert dl_after.get("Export JSON", ("", True))[0].endswith(f"-dl_str_json_{selected_acc}")
     assert dl_after["Export JSON"][1] is False
 

@@ -183,8 +183,8 @@ def render_subgraph_html(
           "interaction": { "hover": true, "navigationButtons": false, "keyboard": false, "tooltipDelay": 120 },
           "physics": {
             "enabled": true,
-            "barnesHut": { "gravitationalConstant": -4800, "springLength": 140, "springConstant": 0.04, "damping": 0.25 },
-            "stabilization": { "enabled": true, "iterations": 160, "fit": true }
+            "barnesHut": { "gravitationalConstant": -5600, "springLength": 175, "springConstant": 0.035, "damping": 0.25, "avoidOverlap": 0.85 },
+            "stabilization": { "enabled": true, "iterations": 180, "fit": true }
           },
           "edges": { "smooth": { "type": "continuous" }, "font": { "color": "#F87171", "size": 10, "strokeWidth": 0 } }
         }

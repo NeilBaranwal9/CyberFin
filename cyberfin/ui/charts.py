@@ -83,7 +83,15 @@ def build_shap_waterfall(shap_contributions: List[Dict[str, Any]], base_value: f
 
     measures = ["absolute"] + ["relative"] * len(ordered) + ["total"]
     y_vals = [float(base_value)] + [float(c["shap_value"]) for c in ordered] + [0.0]
-    net_sum = float(base_value) + sum(float(c["shap_value"]) for c in ordered)
+    running = float(base_value)
+    traj = [0.0, running]
+    for c in ordered:
+        running += float(c["shap_value"])
+        traj.append(running)
+    net_sum = running
+    y_min = min(traj)
+    y_max = max(traj)
+    pad = max(2.6, 0.28 * max(y_max - y_min, 4.0))
     text_vals = [f"{float(base_value):+.2f}"] + [f"{float(c['shap_value']):+.2f}" for c in ordered] + [f"{net_sum:+.2f}"]
 
     fig = go.Figure(
@@ -94,6 +102,7 @@ def build_shap_waterfall(shap_contributions: List[Dict[str, Any]], base_value: f
             y=y_vals,
             text=text_vals,
             textposition="outside",
+            cliponaxis=False,
             textfont=dict(color=TEXT_PRIMARY, size=10),
             connector=dict(line=dict(color="rgba(255,255,255,0.18)", width=1, dash="dot")),
             increasing=dict(marker=dict(color=ACCENT_CRITICAL, line=dict(width=0))),
@@ -102,10 +111,11 @@ def build_shap_waterfall(shap_contributions: List[Dict[str, Any]], base_value: f
             hovertemplate="<b>%{x}</b><br>Log-odds delta: %{y:+.4f}<extra></extra>",
         )
     )
-    layout = _base_layout("SHAP risk attribution (top 6 drivers)", height=340)
-    layout["margin"] = dict(l=52, r=20, t=44, b=108)
+    layout = _base_layout("SHAP risk attribution (top 6 drivers)", height=350)
+    layout["margin"] = dict(l=52, r=20, t=48, b=114)
     layout["xaxis"]["tickangle"] = -28
     layout["yaxis"]["title"] = dict(text="Log-odds", font=dict(color=TEXT_MUTED, size=10))
+    layout["yaxis"]["range"] = [y_min - pad, y_max + pad]
     fig.update_layout(**layout)
     return fig
 
@@ -222,10 +232,10 @@ def build_risk_distribution_chart(accounts: List[Dict[str, Any]]) -> go.Figure:
             hovertemplate="Risk %{x}: <b>%{y}</b> accounts<extra></extra>",
         )
     )
-    fig.add_vline(x=50, line_dash="dot", line_color=ACCENT_WARNING, annotation_text="Hold 50", annotation_font=dict(color=ACCENT_WARNING, size=10))
-    fig.add_vline(x=70, line_dash="dash", line_color=ACCENT_CRITICAL, annotation_text="Case 70", annotation_font=dict(color=ACCENT_CRITICAL, size=10))
+    fig.add_vline(x=50, line_dash="dot", line_color=ACCENT_WARNING, annotation_text="Hold 50", annotation_position="top left", annotation_font=dict(color=ACCENT_WARNING, size=10))
+    fig.add_vline(x=70, line_dash="dash", line_color=ACCENT_CRITICAL, annotation_text="Case 70", annotation_position="top right", annotation_font=dict(color=ACCENT_CRITICAL, size=10))
     layout = _base_layout("Portfolio risk distribution", height=225)
-    layout["margin"] = dict(l=48, r=20, t=38, b=38)
+    layout["margin"] = dict(l=48, r=20, t=46, b=38)
     layout["xaxis"]["title"] = dict(text="Risk score (0–100)", font=dict(color=TEXT_MUTED, size=10))
     layout["yaxis"]["title"] = dict(text="Accounts", font=dict(color=TEXT_MUTED, size=10))
     fig.update_layout(**layout)

@@ -136,6 +136,7 @@ ACTION_LABELS: Dict[str, str] = {
     "AI_BRIEF_GENERATED": "AI Brief Generated",
     "RING_AI_BRIEF_GENERATED": "Ring Brief Generated",
     "PHASE3_PIPELINE_COMPLETE": "Pipeline Scored",
+    "SIMULATOR_SEED_COMPLETE": "Ecosystem Seeded",
 }
 
 REGISTRY_SOURCE_LABELS: Dict[str, str] = {
@@ -174,6 +175,15 @@ def format_event_type(raw: str) -> str:
 
 def format_detection_method(raw: str) -> str:
     return DETECTION_METHOD_LABELS.get(str(raw), _title_fallback(str(raw)))
+
+
+def format_detection_method_short(raw: str) -> str:
+    up = str(raw or "").upper()
+    if "CIRCULAR" in up:
+        return "Wash Loop"
+    if "SHARED" in up or "LOUVAIN" in up:
+        return "Shared Infra"
+    return _title_fallback(up)
 
 
 def format_kyc(raw: str) -> str:
@@ -363,4 +373,7 @@ def format_audit_summary(action: str, target_id: str, details: Any) -> str:
         rings = data.get("rings_detected", 0)
         cases = data.get("cases_opened", 0)
         return f"Scored {scored} accounts · {rings} rings · {cases} cases opened"
+    if act == "SIMULATOR_SEED_COMPLETE":
+        seed_val = data.get("seed", target_id.replace("SEED_", ""))
+        return f"Seeded synthetic ecosystem (seed {seed_val})"
     return f"{format_action(act)} on {target_id}"

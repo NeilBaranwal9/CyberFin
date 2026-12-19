@@ -102,19 +102,19 @@ def build_sidebar_nav_css(open_critical_cases: int, active_key: str) -> str:
         uri = _svg_data_uri(icon_name, color=icon_color)
         rules.append(
             f"section[data-testid='stSidebar'] .st-key-{key} button {{"
-            "position: relative; padding-left: 32px !important; }}"
+            "position: relative; padding-left: 34px !important; }"
             f"section[data-testid='stSidebar'] .st-key-{key} button::before {{"
-            "content: ''; position: absolute; left: 10px; top: 50%; transform: translateY(-50%); "
+            "content: ''; position: absolute; left: 11px; top: 50%; transform: translateY(-50%); "
             f"width: 14px; height: 14px; background-image: {uri}; background-repeat: no-repeat; "
-            "background-size: 14px 14px; }}"
+            "background-size: 14px 14px; display: block; pointer-events: none; }"
         )
     if open_critical_cases > 0:
         count_txt = esc(str(min(open_critical_cases, 999)))
         rules.append(
             "section[data-testid='stSidebar'] .st-key-nav_btn_case_queue button::after {"
             f"content: '{count_txt}'; position: absolute; right: 10px; top: 50%; transform: translateY(-50%); "
-            "font-family: 'JetBrains Mono', monospace; font-size: 10px; font-weight: 600; "
-            "padding: 1px 6px; border-radius: 4px; "
+            "font-family: 'JetBrains Mono', monospace; font-size: 10px; font-weight: 600; line-height: 1.3; "
+            "padding: 1px 6px; border-radius: 4px; pointer-events: none; "
             f"background: {ACCENT_CRITICAL_BG}; color: #F87171; border: 1px solid {ACCENT_CRITICAL_BORDER}; }}"
         )
     sync_uri = _svg_data_uri("refresh", color="#A1A1AA")
@@ -124,11 +124,11 @@ def build_sidebar_nav_css(open_critical_cases: int, active_key: str) -> str:
         "background: #141418 !important; border: 1px solid rgba(255,255,255,0.08) !important; "
         "color: #A1A1AA !important; font-size: 0.76rem !important; min-height: 30px !important; }"
         "section[data-testid='stSidebar'] .st-key-sidebar_sync_btn button::before {"
-        "content: ''; position: absolute; left: 10px; top: 50%; transform: translateY(-50%); "
+        "content: ''; position: absolute; left: 12px; top: 50%; transform: translateY(-50%); "
         f"width: 12px; height: 12px; background-image: {sync_uri}; background-repeat: no-repeat; "
-        "background-size: 12px 12px; }"
+        "background-size: 12px 12px; display: block; pointer-events: none; }"
     )
-    return "<style>" + "\n".join(rules) + "</style>"
+    return "<style>" + " ".join(rules) + "</style>"
 
 
 OBSIDIAN_CSS = f"""
@@ -210,7 +210,7 @@ OBSIDIAN_CSS = f"""
     }}
 
     /* Sidebar flat navigation buttons */
-    section[data-testid="stSidebar"] .stButton > button {{
+    section[data-testid="stSidebar"] .stButton button {{
         width: 100%;
         justify-content: flex-start !important;
         text-align: left !important;
@@ -225,16 +225,31 @@ OBSIDIAN_CSS = f"""
         min-height: 34px !important;
         transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease !important;
     }}
-    section[data-testid="stSidebar"] .stButton > button:hover {{
+    section[data-testid="stSidebar"] .stButton button:hover {{
         background: var(--bg-elevated) !important;
         color: var(--text-primary) !important;
         border-color: var(--border-subtle) !important;
     }}
-    section[data-testid="stSidebar"] .stButton > button[kind="primary"] {{
+    section[data-testid="stSidebar"] .stButton button[kind="primary"],
+    section[data-testid="stSidebar"] .stButton button[data-testid="stBaseButton-primary"] {{
         background: var(--bg-elevated) !important;
         color: var(--text-primary) !important;
         border-color: var(--border-strong) !important;
         box-shadow: inset 2px 0 0 #F4F4F5 !important;
+    }}
+    section[data-testid="stSidebar"] .stButton button[kind="primary"] p,
+    section[data-testid="stSidebar"] .stButton button[kind="primary"] span,
+    section[data-testid="stSidebar"] .stButton button[data-testid="stBaseButton-primary"] p,
+    section[data-testid="stSidebar"] .stButton button[data-testid="stBaseButton-primary"] span {{
+        color: var(--text-primary) !important;
+    }}
+    section[data-testid="stSidebar"] .stButton button[kind="secondary"] p,
+    section[data-testid="stSidebar"] .stButton button[data-testid="stBaseButton-secondary"] p {{
+        color: var(--text-secondary) !important;
+    }}
+    section[data-testid="stSidebar"] .stButton button[kind="secondary"]:hover p,
+    section[data-testid="stSidebar"] .stButton button[data-testid="stBaseButton-secondary"]:hover p {{
+        color: var(--text-primary) !important;
     }}
 
     /* Typography */
@@ -247,39 +262,48 @@ OBSIDIAN_CSS = f"""
     h4 {{ font-size: 0.94rem !important; margin: 0.4rem 0 0.5rem 0 !important; }}
     p, li, span {{ color: inherit; }}
 
-    /* Primary & Secondary Controls */
-    .stButton > button, .stDownloadButton > button {{
+    /* Primary & Secondary Controls (descendant selector works inside stTooltipHoverTarget too) */
+    .stButton button, .stDownloadButton button {{
         background: var(--bg-elevated) !important;
         color: var(--text-primary) !important;
         border: 1px solid var(--border-subtle) !important;
         border-radius: 6px !important;
         font-family: 'Inter', sans-serif !important;
-        font-size: 0.81rem !important;
+        font-size: 0.75rem !important;
         font-weight: 500 !important;
-        padding: 0.42rem 0.8rem !important;
+        padding: 0.34rem 0.48rem !important;
         min-height: 34px !important;
+        white-space: nowrap !important;
         transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease !important;
     }}
-    .stButton > button:hover, .stDownloadButton > button:hover {{
+    .stButton button p, .stDownloadButton button p,
+    .stButton button span, .stDownloadButton button span {{
+        color: var(--text-primary) !important;
+    }}
+    .stButton button:hover, .stDownloadButton button:hover {{
         background: var(--bg-hover) !important;
         border-color: var(--border-strong) !important;
         color: #FFFFFF !important;
     }}
-    .stButton > button:focus-visible, .stDownloadButton > button:focus-visible {{
+    .stButton button:focus-visible, .stDownloadButton button:focus-visible {{
         outline: 2px solid var(--focus) !important;
         outline-offset: 1px !important;
     }}
-    .stButton > button[kind="primary"] {{
+    .stButton button[kind="primary"],
+    .stButton button[data-testid="stBaseButton-primary"] {{
         background: #F4F4F5 !important;
         color: #09090B !important;
         border: 1px solid #F4F4F5 !important;
         font-weight: 600 !important;
     }}
-    .stButton > button[kind="primary"] p,
-    .stButton > button[kind="primary"] span {{
+    .stButton button[kind="primary"] p,
+    .stButton button[kind="primary"] span,
+    .stButton button[data-testid="stBaseButton-primary"] p,
+    .stButton button[data-testid="stBaseButton-primary"] span {{
         color: #09090B !important;
     }}
-    .stButton > button[kind="primary"]:hover {{
+    .stButton button[kind="primary"]:hover,
+    .stButton button[data-testid="stBaseButton-primary"]:hover {{
         background: #E4E4E7 !important;
         border-color: #E4E4E7 !important;
         color: #09090B !important;
@@ -302,6 +326,40 @@ OBSIDIAN_CSS = f"""
     [data-baseweb="select"] > div:focus-within,
     [data-baseweb="input"] > div:focus-within {{
         border-color: var(--border-strong) !important;
+    }}
+
+    /* Quiet Obsidian overrides for default coral-red Streamlit tags, sliders & toggles */
+    [data-baseweb="tag"] {{
+        background-color: #1F1F24 !important;
+        border: 1px solid rgba(255, 255, 255, 0.14) !important;
+        color: #E4E4E7 !important;
+        border-radius: 4px !important;
+    }}
+    [data-baseweb="tag"] span {{
+        color: #E4E4E7 !important;
+        font-size: 0.72rem !important;
+    }}
+    [data-baseweb="tag"] svg {{
+        fill: #A1A1AA !important;
+    }}
+    [data-testid="stSlider"] div[role="slider"] {{
+        background-color: #F4F4F5 !important;
+        border: 2px solid #09090B !important;
+    }}
+    [data-testid="stSlider"] div[data-testid="stTickBar"] + div div,
+    [data-testid="stSlider"] div[style*="background: rgb(255, 75, 75)"],
+    [data-testid="stSlider"] div[style*="background-color: rgb(255, 75, 75)"] {{
+        background: #71717A !important;
+    }}
+    [data-testid="stSlider"] [data-testid="stSliderThumbValue"] {{
+        color: #E4E4E7 !important;
+        font-family: 'JetBrains Mono', monospace !important;
+    }}
+    div[data-testid="stPlotlyChart"] {{
+        background: var(--bg-surface) !important;
+        border: 1px solid var(--border-subtle) !important;
+        border-radius: 8px !important;
+        padding: 10px 12px 4px 12px !important;
     }}
 
     /* Native Metrics (when used in compact sub-slots) */
@@ -349,10 +407,10 @@ OBSIDIAN_CSS = f"""
         justify-content: space-between;
         align-items: center;
         gap: 16px;
-        padding-bottom: 14px;
-        margin-bottom: 16px;
+        padding-bottom: 12px;
+        margin-bottom: 14px;
         border-bottom: 1px solid var(--border-subtle);
-        flex-wrap: wrap;
+        flex-wrap: nowrap;
     }}
     .ob-title {{
         font-size: 1.35rem;
@@ -397,7 +455,7 @@ OBSIDIAN_CSS = f"""
         margin-bottom: 16px;
     }}
     .ob-kpi-cell {{
-        padding: 12px 16px;
+        padding: 11px 12px;
         border-right: 1px solid var(--border-subtle);
         min-width: 0;
     }}
@@ -405,12 +463,12 @@ OBSIDIAN_CSS = f"""
         border-right: none;
     }}
     .ob-kpi-label {{
-        font-size: 0.6875rem;
+        font-size: 0.64rem;
         font-weight: 600;
-        letter-spacing: 0.07em;
+        letter-spacing: 0.06em;
         text-transform: uppercase;
         color: var(--text-muted);
-        margin-bottom: 6px;
+        margin-bottom: 5px;
         white-space: nowrap;
         overflow: hidden;
         text-overflow: ellipsis;
@@ -418,10 +476,11 @@ OBSIDIAN_CSS = f"""
     .ob-kpi-value {{
         font-family: 'JetBrains Mono', monospace;
         font-variant-numeric: tabular-nums;
-        font-size: 1.32rem;
+        font-size: 1.16rem;
         font-weight: 500;
         color: var(--text-primary);
-        line-height: 1.2;
+        line-height: 1.25;
+        white-space: nowrap;
     }}
     .ob-kpi-sub {{
         font-family: 'JetBrains Mono', monospace;
@@ -483,22 +542,22 @@ OBSIDIAN_CSS = f"""
     .ob-table {{
         width: 100%;
         border-collapse: collapse;
-        font-size: 0.8rem;
+        font-size: 0.72rem;
     }}
     .ob-table th {{
         text-align: left;
-        font-size: 0.6875rem;
+        font-size: 0.61rem;
         font-weight: 600;
         text-transform: uppercase;
-        letter-spacing: 0.06em;
+        letter-spacing: 0.05em;
         color: var(--text-muted);
-        padding: 9px 12px;
+        padding: 6px 6px;
         border-bottom: 1px solid var(--border-subtle);
         background: #0E0E11;
         white-space: nowrap;
     }}
     .ob-table td {{
-        padding: 9px 12px;
+        padding: 6px 6px;
         border-bottom: 1px solid rgba(255,255,255,0.05);
         color: var(--text-primary);
         vertical-align: middle;

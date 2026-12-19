@@ -51,22 +51,26 @@ def _render_queue_table(cases: List[Dict[str, Any]]) -> str:
     rows = []
     for c in cases[:60]:
         sla_txt, sla_tone = _sla_label(str(c.get("sla_due_at", "")))
+        sig_full = format_rule_name(str(c["top_signal"]))
+        sig_short = sig_full if len(sig_full) <= 13 else sig_full[:11] + "…"
         rows.append(
             "<tr>"
-            f'<td class="ob-mono" style="color:#A1A1AA;font-size:0.74rem;white-space:nowrap;">{esc(c["case_id"])}</td>'
-            f'<td class="ob-mono" style="color:#F4F4F5;font-size:0.78rem;white-space:nowrap;">{esc(c["account_id"])}</td>'
-            f'<td>{render_risk_meter(float(c["risk_score"]), width_px=52)}</td>'
+            f'<td style="white-space:nowrap;">'
+            f'<div class="ob-mono" style="color:#F4F4F5;font-size:0.71rem;line-height:1.2;">{esc(c["account_id"])}</div>'
+            f'<div class="ob-mono" style="color:#71717A;font-size:0.62rem;line-height:1.2;">{esc(c["case_id"])}</div>'
+            '</td>'
+            f'<td>{render_risk_meter(float(c["risk_score"]), width_px=26)}</td>'
             f'<td>{render_status_pill(format_status(c["priority"]), status_tone(c["priority"]))}</td>'
             f'<td>{render_status_pill(format_status(c["status"]), status_tone(c["status"]))}</td>'
             f'<td>{render_status_pill(sla_txt, sla_tone)}</td>'
-            f'<td style="color:#A1A1AA;font-size:0.75rem;white-space:nowrap;">{esc(format_rule_name(str(c["top_signal"])))}</td>'
+            f'<td title="{esc(sig_full)}" style="color:#A1A1AA;font-size:0.69rem;white-space:nowrap;">{esc(sig_short)}</td>'
             "</tr>"
         )
     return (
         '<div class="ob-table-wrap" style="max-height:520px;overflow-y:auto;">'
         '<table class="ob-table"><thead><tr>'
-        '<th>Case ID</th><th>Account ID</th><th>Risk Score</th>'
-        '<th>Priority</th><th>Status</th><th>SLA</th><th>Primary Signal</th>'
+        '<th>Account / Case</th><th>Risk</th>'
+        '<th>Priority</th><th>Status</th><th>SLA</th><th>Signal</th>'
         '</tr></thead>'
         f'<tbody>{"".join(rows)}</tbody></table></div>'
     )
@@ -155,7 +159,7 @@ def render(client: CyberFinUIClient, summary: Optional[Dict[str, Any]] = None) -
         )
         return
 
-    q_col, i_col = st.columns([1.85, 1.0], gap="medium")
+    q_col, i_col = st.columns([2.15, 1.0], gap="medium")
     with q_col:
         st.markdown(
             render_section_header("Queue", "Filtered Triage Cases", f"{len(cases)} matching"),

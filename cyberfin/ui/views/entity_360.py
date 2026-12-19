@@ -91,7 +91,7 @@ def render(client: CyberFinUIClient, summary: Optional[Dict[str, Any]] = None) -
     st.markdown(
         render_top_command_bar(
             "Entity 360",
-            "Unified subject dossier, decoupled SHAP attribution, forensic timeline, and FIU-IND STR filing.",
+            "Subject dossier, SHAP attribution, timeline, and STR filing.",
             mode_label=client.mode_label,
             model_version=str(summary.get("model_version", "")),
             p95_latency_ms=float(summary.get("p95_latency_ms", 0.0)),
@@ -165,14 +165,14 @@ def render(client: CyberFinUIClient, summary: Optional[Dict[str, Any]] = None) -
     # Single compact horizontal Action Toolbar (all download buttons strictly unnested & enabled on frozen accounts)
     st.markdown('<div style="height:6px;"></div>', unsafe_allow_html=True)
     pdf_bytes, bundle_bytes, str_ref = client.build_str_artifacts(data)
-    a1, a2, a3, a4, a5, a6 = st.columns([1.05, 1.0, 1.05, 1.15, 1.25, 1.0], gap="small")
+    a1, a2, a3, a4, a5, a6 = st.columns([0.98, 1.06, 1.10, 1.16, 1.62, 0.90], gap="small")
     with a1:
         if kyc["status"] == "FROZEN":
             if st.button("Unfreeze", key=f"unfreeze_btn_{selected_id}", use_container_width=True):
                 client.unfreeze_account(selected_id, reason="Unfrozen from Entity 360")
                 st.rerun()
         else:
-            if st.button("Freeze Account", key=f"freeze_btn_{selected_id}", type="primary", use_container_width=True):
+            if st.button("Freeze", key=f"freeze_btn_{selected_id}", type="primary", use_container_width=True, help="Freeze account and escalate open case"):
                 client.freeze_account(selected_id, reason="Frozen from Entity 360")
                 st.rerun()
     with a2:
@@ -184,18 +184,19 @@ def render(client: CyberFinUIClient, summary: Optional[Dict[str, Any]] = None) -
             client.set_case_disposition(selected_id, "FALSE_POSITIVE", notes="Cleared false positive via Entity 360.")
             st.rerun()
     with a4:
-        if st.button("Generate AI Brief", key=f"ai_brief_btn_{selected_id}", use_container_width=True):
+        if st.button("Generate Brief", key=f"ai_brief_btn_{selected_id}", use_container_width=True, help="Generate evidence-grounded AI investigation brief"):
             with st.spinner("Drafting grounded brief..."):
                 gen_brief = client.generate_ai_brief(selected_id)
             st.session_state[f"ai_brief_{selected_id}"] = gen_brief
             brief = gen_brief
     with a5:
         st.download_button(
-            "Download FIU-IND STR (PDF)",
+            "Download STR (PDF)",
             data=pdf_bytes,
             file_name=f"FIU_IND_STR_{selected_id}.pdf",
             mime="application/pdf",
             key=f"dl_str_pdf_{selected_id}",
+            help="Download 7-section FIU-IND FINnet 2.0 STR PDF",
             on_click=client.log_sar_generated,
             args=(selected_id, str_ref, len(pdf_bytes)),
             use_container_width=True,
@@ -252,7 +253,6 @@ def render(client: CyberFinUIClient, summary: Optional[Dict[str, Any]] = None) -
                     )
 
     with r1_r:
-        st.markdown('<div class="ob-panel" style="padding:12px 14px;">', unsafe_allow_html=True)
         st.plotly_chart(
             build_shap_waterfall(
                 assessment.get("shap_contributions", []),
@@ -265,7 +265,6 @@ def render(client: CyberFinUIClient, summary: Optional[Dict[str, Any]] = None) -
             f"Base log-odds: {float(assessment.get('shap_base_value', 0.0)):+.3f} · "
             f"Scored by {assessment.get('model_version', 'unknown')} in {float(assessment.get('latency_ms', 0.0)):.1f} ms"
         )
-        st.markdown("</div>", unsafe_allow_html=True)
 
     # Row 2: Full-Width Interleaved Cyber-Financial Attack Timeline
     tl_hdr, tl_flt = st.columns([2.6, 1.0])
