@@ -151,6 +151,38 @@ class GNNRiskScorer:
             self.status_reason = "checkpoint_not_found"
             return False
 
+        # Support V2 InductiveGraphSAGE checkpoints saved by Phase 3 pipeline
+        if self.model_path.suffix == ".pt":
+            try:
+                from cyberfin.engine.features import FeatureContext, load_ecosystem_frames
+                from cyberfin.engine.gnn_model import load_gnn_artifact, predict_gnn_probabilities
+                from cyberfin.engine.graph_engine import GRAPH_FEATURE_COLUMNS, HeterogeneousGraphEngine
+                from cyberfin.engine.ml_pipeline import GNN_FEATURE_COLUMNS
+
+                model, artifact = load_gnn_artifact(self.model_path)
+                frames = load_ecosystem_frames()
+                ctx = FeatureContext(frames)
+                graph_eng = HeterogeneousGraphEngine(frames)
+                gm = graph_eng.compute_account_metrics()
+                accounts = list(graph_eng.account_ids)
+                node_to_idx = {a: i for i, a in enumerate(accounts)}
+                rows = [
+                    [float({**ctx.extract_latest_account_features(a), **gm.get(a, {})}.get(c, 0.0)) for c in GNN_FEATURE_COLUMNS]
+                    for a in accounts
+                ]
+                x_mat = np.nan_to_num(np.asarray(rows, dtype=np.float32), nan=0.0, posinf=0.0, neginf=0.0)
+                probs = predict_gnn_probabilities(model, artifact, GNN_FEATURE_COLUMNS, x_mat, graph_eng.account_edge_index(node_to_idx))
+                self._cached_scores = {a: float(probs[i] * 100.0) for i, a in enumerate(accounts)}
+                self.account_to_idx = node_to_idx
+                self.idx_to_account = {i: a for a, i in node_to_idx.items()}
+                self.is_loaded = True
+                self.status_reason = "loaded_v2_graphsage"
+                return True
+            except Exception as exc:
+                self.status_reason = f"v2_load_error:{type(exc).__name__}"
+                logger.warning("V2 GNN checkpoint load failed: %s", exc)
+                return False
+
         try:
             features = self._extract_features(cyber_df, txn_df)
             if not features:
@@ -187,6 +219,9 @@ class GNNRiskScorer:
             return False
 
     def get_gnn_risk_score(self, account_id: str) -> float:
+        cached = getattr(self, "_cached_scores", None)
+        if self.is_loaded and cached is not None:
+            return float(cached.get(account_id, -1.0))
         if not self.is_loaded or self.model is None or self.x_tensor is None or self.edge_index is None:
             return -1.0
         if account_id not in self.account_to_idx:

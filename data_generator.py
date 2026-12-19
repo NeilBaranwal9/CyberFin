@@ -12,7 +12,7 @@ from cyberfin.simulator import AdversarialEcosystemSimulator, export_legacy_csvs
 def main() -> int:
     parser = argparse.ArgumentParser(description="Generate CyberFin V2 adversarial AML dataset.")
     parser.add_argument("--seed", type=int, default=42, help="Deterministic random seed (default: 42).")
-    parser.add_argument("--days", type=int, default=35, help="History window in days (minimum 32, default: 35).")
+    parser.add_argument("--days", type=int, default=48, help="History window in days (minimum 46, default: 48).")
     parser.add_argument("--db-path", type=str, default=None, help="Optional SQLite file path override.")
     parser.add_argument("--skip-csv", action="store_true", help="Skip exporting backwards-compatible legacy CSVs.")
     parser.add_argument("--no-reset", action="store_true", help="Do not truncate existing DB tables before insert.")

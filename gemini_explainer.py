@@ -277,3 +277,24 @@ class GeminiExplainer:
             "- Reject unsolicited job offers requesting that you receive and forward payments through a personal account.\n"
             "- Enable real-time transaction alerts, strong MFA, and immediately report unauthorized beneficiaries."
         )
+
+    def generate_grounded_brief(
+        self,
+        account_kyc: Dict[str, Any],
+        assessment: Dict[str, Any],
+        timeline: Optional[List[Dict[str, Any]]] = None,
+        ring_members: Optional[List[str]] = None,
+        registry_hits: Optional[List[Dict[str, Any]]] = None,
+    ) -> Dict[str, Any]:
+        """Delegate structured STR/investigation brief generation to Phase 3 EvidenceGroundedCopilot."""
+        from cyberfin.engine.copilot import EvidenceGroundedCopilot, build_evidence_packet
+
+        packet = build_evidence_packet(
+            account_kyc=account_kyc,
+            assessment=assessment,
+            timeline=timeline,
+            ring_members=ring_members,
+            registry_hits=registry_hits,
+        )
+        copilot = EvidenceGroundedCopilot(api_key="" if not self.api_available else None, model_name=self.model_name)
+        return copilot.generate_brief(packet)

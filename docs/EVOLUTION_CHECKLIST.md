@@ -49,15 +49,16 @@
 ---
 
 ## Phase 3: 4-Layer Hybrid Detection Engine (Rules + Graph/GNN + LightGBM + SHAP + AI Copilot)
-- [ ] Build `cyberfin/engine/features.py` & `rules.py` (point-in-time `<= ts`, 10+ weighted AML/Cyber-Fin rules, Haversine impossible travel, pass-through, structuring, RAT/emulator, hotspot PIN, registry hits)
-- [ ] Build `cyberfin/engine/graph_engine.py` & `gnn_model.py` (NetworkX MultiDiGraph, shared-infra components, seeded Louvain rings, 3–6 hop simple cycles, PageRank/betweenness/proximity, real lightweight GraphSAGE-style sparse message-passing NN — zero fake GNN)
-- [ ] Install `shap` and build `cyberfin/engine/ml_pipeline.py` & `scorer.py` (programmatic anti-leakage assertion, chronological 70/15/15 split, calibrated LightGBM, `models/cyberfin_lgbm.joblib`, `models/metrics.json`, `shap.TreeExplainer` top-6 signed contributions, latency ms)
-- [ ] Build `cyberfin/engine/copilot.py` (strict JSON Evidence Packet, `google-genai`, structured JSON output, deterministic fallback)
-- [ ] Keep `detection_engine.py` as clean backwards-compatible facade
-- [ ] Write & pass `tests/test_engine_rules_graph_ml.py` (anti-leakage, SHAP additivity/format, hard-negative FPR check)
-- [ ] Gate: training + ring detection output + `pytest tests/ -v` + `python scripts/audit_codebase.py`
+- [x] Pre-flight temporal distribution check + refined simulator (`days=48`, all 5 typologies + both Hard Negatives present in train/val/test)
+- [x] Build `cyberfin/engine/features.py` & `rules.py` (22 point-in-time `<= ts` features, 13 weighted AML/Cyber-Fin rules, Haversine impossible travel, pass-through, structuring, RAT/emulator, hotspot PIN, registry hits)
+- [x] Build `cyberfin/engine/graph_engine.py` & `gnn_model.py` (NetworkX MultiDiGraph, shared-infra + seeded Louvain rings = `5`, rapid-velocity 3–6 hop wash loops = `3`, PageRank/betweenness/proximity, pure PyTorch sparse 2-layer inductive `InductiveGraphSAGE` saved to `models/cyberfin_gnn.pt`)
+- [x] Build `cyberfin/engine/ml_pipeline.py` & `scorer.py` (programmatic anti-leakage assertion, chronological 70/15/15 split, LightGBM + regularized Platt calibration, `models/cyberfin_lgbm.joblib` 440 KB, `models/metrics.json`, `shap.TreeExplainer` top-6 signed contributions, latency ms, persisted 680 assessments + 5 rings + 93 cases)
+- [x] Build `cyberfin/engine/copilot.py` (strict JSON Evidence Packet, `google-genai`, structured JSON output, deterministic grounded fallback)
+- [x] Keep `detection_engine.py`, `gnn_risk_scorer.py`, and `gemini_explainer.py` as clean backwards-compatible facades
+- [x] Write & pass `tests/test_engine_rules_graph_ml.py` (7 tests: anti-leakage, rules, rings/cycles, SHAP additivity, Hard-Negative FPR, inductive GNN bounds/dim guard, Copilot grounding)
+- [x] Gate: `python -m cyberfin.engine.ml_pipeline` (`exit 0`) + `pytest tests/ -v` (`96 passed, 9 third-party warnings, exit 0`) + `python scripts/audit_codebase.py` (`0 issues, exit 0`)
 
-**Gate Status:** PENDING
+**Gate Status:** COMPLETE — Awaiting `PROCEED TO PHASE 4`.
 
 ---
 

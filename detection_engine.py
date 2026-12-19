@@ -445,6 +445,13 @@ class CyberFinDetector:
         return flagged
 
 
+def get_v2_scorer():
+    """Facade returning the Phase 3 4-layer HybridRiskScorer (LightGBM + GraphSAGE + SHAP)."""
+    from cyberfin.engine.scorer import HybridRiskScorer
+
+    return HybridRiskScorer()
+
+
 if __name__ == "__main__":
     base = Path(__file__).resolve().parent
     cyber = pd.read_csv(base / "cyber_events.csv")

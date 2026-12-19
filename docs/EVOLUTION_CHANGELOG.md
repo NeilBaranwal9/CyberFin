@@ -45,3 +45,20 @@
 - Preserved active incident bursts in the final hour so real-time 60m/120m detectors observe live alerts without weakening legacy tests.
 - Exported backwards-compatible legacy CSV views (`cyber_events.csv`, `transactions.csv`, `a_transactions.csv`) plus `import_legacy_csvs()` utility. Full unclipped amounts (₹180–₹4.2L+), canonical event names, real account-to-account edges, and the full 35-day history live in `data/cyberfin.db`; legacy CSV exports clamp amounts to `[1000, 99999]` and span 29.5 days to honor `tests/test_data_generator.py` unchanged.
 - Added `tests/test_database_and_simulator.py` (12 tests covering reproducibility, all 9 tables, FK enforcement, zero NaNs, all 5 mule signatures, both hard negatives, unified repo audit logging, and CSV import).
+
+## Phase 3 — 4-Layer Hybrid Detection Engine (2026-12-19)
+
+### Pre-Flight Temporal Split Refinement
+- Extended simulator default window to `48` days (`data_generator.py --days 48`) and spread all 5 mule typologies + both Hard Negatives across `TRAIN` (`0–70%`: `7,064` tx, `370` pos), `VAL` (`70–85%`: `1,514` tx, `129` pos), and `TEST` (`85–100%`: `1,513` tx, `105` pos, `759` hard negatives).
+- Fixed mixed-microsecond timestamp formatting in `export_legacy_csvs()` (`microsecond=0`) so pandas `parse_dates` consistently yields `datetime64`.
+
+### Modular 4-Layer Engine (`cyberfin/engine/`)
+- `features.py`: Fast bisect-indexed point-in-time (`<= target_ts`) extractor emitting 22 Layer 1 cyber, financial, onboarding, and registry features + interleaved timeline helper.
+- `rules.py`: 13 weighted deterministic AML/Cyber-Fin rules returning structured `{rule_id, name, severity, weight, evidence}`.
+- `graph_engine.py`: NetworkX `MultiDiGraph` (`ACCOUNT`, `DEVICE`, `IP`, `BENEFICIARY`), seeded Louvain mule rings (`5` rings detected: 2 shared-infra farms of 14 & 12 accounts + 3 circular wash rings), rapid-velocity 3–6 hop directed wash-loop detector (`3` cycles detected: lengths 4, 5, 6 in 8–15 min), PageRank, betweenness centrality, degree ratio, device cluster size, and BFS hops to suspect/frozen seeds.
+- `gnn_model.py`: Pure PyTorch sparse `index_add_` 2-layer inductive `InductiveGraphSAGE` trained strictly on train graph/labels with train-fitted scaler; saves `weights_only=True`-safe `models/cyberfin_gnn.pt` (17 KB) with feature schema validation.
+- `ml_pipeline.py`: Programmatic `assert_no_leakage()` guard, chronological 70/15/15 split with per-split graphs (`t70`, `t85`, `t_end`), LightGBM (`class_weight="balanced"`) + regularized Platt calibrator (`C=0.25`), saving `models/cyberfin_lgbm.joblib` (440 KB) and `models/metrics.json` (includes unseen-account metrics + ROC/PR curves).
+- `scorer.py`: Fuses Rules (20%) + Graph/GNN (25%) + Calibrated LightGBM (55%) into `final_risk_score` (0–100), `decision` (`ALLOW`/`CHALLENGE`/`HOLD`/`BLOCK`), top-6 signed `shap.TreeExplainer` contributions, and `latency_ms`. Persists 680 assessments, 5 rings, and 93 open cases into `data/cyberfin.db`.
+- `copilot.py`: Strict JSON Evidence Packet builder + `google-genai` structured investigator brief + grounded deterministic fallback.
+- Wired backwards-compatible facades in `detection_engine.py` (`get_v2_scorer`), `gnn_risk_scorer.py` (loads `models/cyberfin_gnn.pt`), and `gemini_explainer.py` (`generate_grounded_brief`).
+- Added `tests/test_engine_rules_graph_ml.py` (7 tests). All 96 tests pass; `scripts/audit_codebase.py` reports 0 issues across 38 source files.

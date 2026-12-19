@@ -66,7 +66,7 @@ class AdversarialEcosystemSimulator:
         end_time: Optional[datetime] = None,
     ) -> None:
         self.seed = seed
-        self.days = max(32, int(days))
+        self.days = max(46, int(days))
         self.rng = random.Random(seed)
         if end_time is None:
             now = datetime.now(timezone.utc)
@@ -414,11 +414,11 @@ class AdversarialEcosystemSimulator:
 
         benign_pool = benign_salaried + benign_students + benign_biz + benign_retirees
 
-        # ---- Benign background traffic ----
-        self._simulate_benign_population(benign_salaried, benign_pool, merchants, tx_range=(8, 14), evt_range=(24, 32))
-        self._simulate_benign_population(benign_students, benign_pool, merchants, tx_range=(6, 11), evt_range=(18, 26))
-        self._simulate_benign_population(benign_biz, benign_pool, merchants, tx_range=(11, 18), evt_range=(24, 32))
-        self._simulate_benign_population(benign_retirees, benign_pool, merchants, tx_range=(4, 8), evt_range=(14, 20))
+        # ---- Benign background traffic (dense enough for 29.5-day legacy CSV >= 10k events) ----
+        self._simulate_benign_population(benign_salaried, benign_pool, merchants, tx_range=(10, 17), evt_range=(36, 48))
+        self._simulate_benign_population(benign_students, benign_pool, merchants, tx_range=(8, 13), evt_range=(28, 38))
+        self._simulate_benign_population(benign_biz, benign_pool, merchants, tx_range=(14, 22), evt_range=(36, 46))
+        self._simulate_benign_population(benign_retirees, benign_pool, merchants, tx_range=(6, 10), evt_range=(22, 30))
         self._simulate_hard_negative_merchants(merchants, benign_pool)
         self._simulate_hard_negative_travelers(travelers, benign_pool, merchants)
 
@@ -537,9 +537,9 @@ class AdversarialEcosystemSimulator:
         for trav in travelers:
             dev_id = self._account_devices[trav]
             income = self._account_income[trav]
-            # Realistic sequential multi-city itinerary (>= 14 hours between long hops so travel speed is feasible!)
+            # Realistic sequential multi-city itinerary (>= 20 hours between long hops across full horizon)
             itinerary_ts = self.start_time + timedelta(hours=self.rng.randint(2, 12))
-            for _ in range(self.rng.randint(16, 22)):
+            while itinerary_ts <= self.end_time - timedelta(hours=2):
                 if self.rng.random() < 0.45:
                     city = self.rng.choice(safe_intl)
                 else:
@@ -559,9 +559,7 @@ class AdversarialEcosystemSimulator:
                     dev_id,
                     ip,
                 )
-                itinerary_ts += timedelta(hours=self.rng.randint(20, 46))
-                if itinerary_ts > self.end_time - timedelta(hours=2):
-                    break
+                itinerary_ts += timedelta(hours=self.rng.randint(20, 40))
 
     def _simulate_dormant_passthrough(
         self,
@@ -574,14 +572,21 @@ class AdversarialEcosystemSimulator:
             dev_id = self._account_devices[mule]
             ip = self._rand_ip("103")
             income = self._account_income[mule]
-            # Completely dormant for 30+ days! Only 1 old login at day 0..1.
-            self._add_cyber(mule, dev_id, "LOGIN_SUCCESS", self.start_time + timedelta(hours=self.rng.randint(1, 20)), ip, home_city, False, 0.05)
+            # Completely dormant for 30+ days! Only 1 old login at day 0..0.5.
+            self._add_cyber(mule, dev_id, "LOGIN_SUCCESS", self.start_time + timedelta(hours=self.rng.randint(1, 10)), ip, home_city, False, 0.05)
 
-            # Sudden activation in final 1-3 days (with 1-2 active bursts in the last hour)
+            # Activate across train (31-33d), val (35-40d), and test (42-end, incl. final hour)
+            span_days = self.days
             if m_idx < 2:
                 burst_start = self.end_time - timedelta(minutes=self.rng.randint(20, 45))
+            elif m_idx < 6:
+                burst_start = self.start_time + timedelta(days=self.rng.uniform(max(31.0, span_days * 0.87), span_days - 0.5))
+            elif m_idx < 11:
+                burst_start = self.start_time + timedelta(days=self.rng.uniform(max(31.0, span_days * 0.72), span_days * 0.83))
             else:
-                burst_start = self.end_time - timedelta(hours=self.rng.randint(6, 72))
+                train_lo = 30.9
+                train_hi = max(train_lo + 0.5, span_days * 0.69)
+                burst_start = self.start_time + timedelta(days=self.rng.uniform(train_lo, train_hi))
             self._add_cyber(mule, dev_id, "NEW_BENEFICIARY", burst_start - timedelta(minutes=8), ip, home_city, False, 0.58)
             self._add_cyber(mule, dev_id, "LOGIN_SUCCESS", burst_start - timedelta(minutes=3), ip, home_city, False, 0.52)
 
@@ -636,7 +641,12 @@ class AdversarialEcosystemSimulator:
             home_city = self._account_city[feeder][0]
             dev_id = self._account_devices[feeder]
             ip = self._rand_ip("117")
-            window_start = self.end_time - timedelta(days=self.rng.randint(2, 9))
+            if idx < 9:
+                window_start = self.start_time + timedelta(days=self.rng.uniform(self.days * 0.12, self.days * 0.64))
+            elif idx < 12:
+                window_start = self.start_time + timedelta(days=self.rng.uniform(self.days * 0.72, self.days * 0.83))
+            else:
+                window_start = self.start_time + timedelta(days=self.rng.uniform(self.days * 0.87, self.days - 1.0))
 
             self._add_cyber(feeder, dev_id, "NEW_BENEFICIARY", window_start - timedelta(minutes=15), ip, home_city, False, 0.45)
             # 3-5 structured deposits between ₹45,000 and ₹49,800 (just below ₹50k threshold)
@@ -655,8 +665,8 @@ class AdversarialEcosystemSimulator:
             dev_id = self._account_devices[agg]
             home_city = self._account_city[agg][0]
             ip = self._rand_ip("185")
-            for d in range(3):
-                ts = self.end_time - timedelta(hours=self.rng.randint(4, 96) + d * 12)
+            for frac in (0.45, 0.78, 0.93):
+                ts = self.start_time + timedelta(days=self.days * frac + self.rng.uniform(-0.8, 0.8))
                 self._add_cyber(agg, dev_id, "VPN_TOR_LOGIN", ts, ip, home_city, True, 0.72)
                 target = self.rng.choice(circular_mules)
                 self._add_tx(agg, target, self.rng.uniform(140000, 320000), self.rng.choice(["NEFT", "RTGS", "WIRE"]), ts + timedelta(minutes=10), dev_id, ip)
@@ -680,11 +690,15 @@ class AdversarialEcosystemSimulator:
                 self._add_cyber(victim, clean_dev, "LOGIN_SUCCESS", ts, clean_ip, home_city, False, self.rng.uniform(0.02, 0.16))
                 self._add_tx(victim, self.rng.choice(benign_pool), self.rng.uniform(800, 12000), "UPI", ts + timedelta(minutes=10), clean_dev, clean_ip)
 
-            # ATO burst: RAT session / rooted emulator + impossible travel (>800 km/h) + VPN + new beneficiary + drain <= 5 min
+            # ATO burst spread across train (9), val (3), and test (3, incl. 2 in the final hour)
             if v_idx < 2:
                 atk_ts = self.end_time - timedelta(minutes=self.rng.randint(10, 35))
+            elif v_idx == 2:
+                atk_ts = self.start_time + timedelta(days=self.rng.uniform(self.days * 0.87, self.days - 0.5))
+            elif v_idx < 6:
+                atk_ts = self.start_time + timedelta(days=self.rng.uniform(self.days * 0.72, self.days * 0.83))
             else:
-                atk_ts = self.end_time - timedelta(hours=self.rng.randint(3, 120))
+                atk_ts = self.start_time + timedelta(days=self.rng.uniform(self.days * 0.15, self.days * 0.66))
             atk_dev = self._make_device(is_emulator=self.rng.random() < 0.5, is_rooted=True, has_rat_overlay=True)
             atk_ip = self._rand_ip("91")
             remote_city = self.rng.choice(["Bucharest", "Lagos", "London", "Frankfurt"])
@@ -707,12 +721,13 @@ class AdversarialEcosystemSimulator:
 
     def _simulate_circular_layering(self, circular_mules: List[str]) -> None:
         # Three disjoint wash cycles of lengths 4, 5, and 6 (total = 15 accounts)
+        # Run wash rounds across train (35%, 55%), val (77%), and test (92%) windows
         cycles = [circular_mules[0:4], circular_mules[4:9], circular_mules[9:15]]
+        round_fracs = (0.35, 0.58, 0.77, 0.92)
         for cycle_idx, ring in enumerate(cycles):
-            base_ts = self.end_time - timedelta(hours=self.rng.randint(8, 160) + cycle_idx * 18)
-            for _round in range(2):
+            for r_idx, frac in enumerate(round_fracs):
                 amount = self.rng.uniform(180000.0, 420000.0)
-                hop_ts = base_ts + timedelta(hours=_round * 24)
+                hop_ts = self.start_time + timedelta(days=self.days * frac + cycle_idx * 0.35 + r_idx * 0.1)
                 for i in range(len(ring)):
                     src = ring[i]
                     dst = ring[(i + 1) % len(ring)]
@@ -732,11 +747,17 @@ class AdversarialEcosystemSimulator:
         benign_pool: List[str],
     ) -> None:
         for members, shared_devs, shared_ips, city in farm_groups:
-            base_ts = self.end_time - timedelta(days=self.rng.randint(2, 14))
             for m_idx, acc in enumerate(members):
                 dev_id = self._account_devices[acc] if self.rng.random() < 0.85 else self.rng.choice(shared_devs)
                 proxy_ip = self.rng.choice(shared_ips)
-                t0 = base_ts + timedelta(minutes=m_idx * 25)
+                # Spread farm waves across train (~60%), val (~20%), and test (~20%)
+                frac = m_idx / max(1, len(members))
+                if frac < 0.58:
+                    t0 = self.start_time + timedelta(days=self.rng.uniform(self.days * 0.12, self.days * 0.65))
+                elif frac < 0.80:
+                    t0 = self.start_time + timedelta(days=self.rng.uniform(self.days * 0.72, self.days * 0.83))
+                else:
+                    t0 = self.start_time + timedelta(days=self.rng.uniform(self.days * 0.87, self.days - 0.8))
                 self._add_cyber(acc, dev_id, "LOGIN_SUCCESS", t0, proxy_ip, city, True, 0.74)
                 if self.rng.random() < 0.45:
                     self._add_cyber(acc, dev_id, "SIM_SWAP", t0 + timedelta(minutes=5), proxy_ip, city, True, 0.81)
@@ -997,7 +1018,7 @@ def export_legacy_csvs(
             continue
         cyber_rows.append(
             {
-                "timestamp": ev["timestamp"].replace(tzinfo=None).isoformat(sep=" "),
+                "timestamp": ev["timestamp"].replace(tzinfo=None, microsecond=0).isoformat(sep=" "),
                 "account_id": ev["account_id"],
                 "event_type": LEGACY_EVENT_MAP.get(ev["event_type"], "login_success"),
                 "ip": ev["ip_address"],
@@ -1014,7 +1035,7 @@ def export_legacy_csvs(
         ben_id = f"BEN_{tx['receiver_id'].replace('ACC_', '')}"
         txn_rows.append(
             {
-                "timestamp": tx["timestamp"].replace(tzinfo=None).isoformat(sep=" "),
+                "timestamp": tx["timestamp"].replace(tzinfo=None, microsecond=0).isoformat(sep=" "),
                 "account_id": tx["sender_id"],
                 "amount": clamped_amt,
                 "beneficiary": ben_id,
