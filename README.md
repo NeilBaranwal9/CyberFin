@@ -6,6 +6,14 @@ Aligned with multi-layer banking AML patterns (RBI MuleHunter.AI-style fusion, I
 
 ---
 
+## Product Demo (24s Walkthrough)
+
+[![Watch CyberFin V2.1 — Obsidian Intelligence Terminal Demo](./brag-output/brag.jpg)](./brag-output/brag.mp4)
+
+> Click the thumbnail to open [`brag-output/brag.mp4`](./brag-output/brag.mp4) (`1920×1080`, 30 fps, `24.0s`, audio included). Recreated UI frames use placeholder demo IDs (`ACC_DEMO_*`, `CASE_DEMO_*`, `203.0.113.x`) alongside verified `--seed 42` synthetic benchmark metrics. *(GitHub Markdown strips relative `<video>` embeds; click the poster above or download `brag.mp4` directly to play.)*
+
+---
+
 ## Architecture
 
 ```mermaid
@@ -211,6 +219,7 @@ CyberFin/
 ├── scripts/                       # bootstrap.py, benchmark.py, audit_codebase.py
 ├── tests/                         # Legacy suites + regression/ + DB + ML + E2E API + Streamlit AppTest
 ├── docs/BENCHMARK_RESULTS.json    # Latest verified isolated benchmark snapshot
+├── brag-output/                   # 24s 1080p launch video, poster, brief & Hyperframes composition
 ├── api_models.py                  # Pydantic schemas imported by backend.py legacy routes
 ├── db.py                          # Optional Supabase client adapter used by accounts_repository.py
 ├── detection_engine.py            # Legacy detector facade (used by backend.py & tests/)

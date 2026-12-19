@@ -1,0 +1,25 @@
+# CyberFin V2.1 — Brag Plan
+
+## 1. The 9-Question Discovery Rubric
+1. **What is it?** CyberFin V2.1 ("Obsidian Intelligence Terminal") — a real-time cyber-financial AML and money mule detection platform fusing cyber telemetry, payment velocity, heterogeneous entity graphs + inductive PyTorch GraphSAGE, decoupled chronological LightGBM with exact SHAP attribution, an evidence-grounded Gemini copilot (`google-genai`), and automated FIU-IND FINnet 2.0 STR PDF export.
+2. **Who is it for?** AML engineers, financial-crime investigators, FinTech fraud architects, and engineering recruiters reviewing the repo.
+3. **What's the core problem?** Rules alone drown analysts in false positives and miss multi-hop wash loops, while opaque ML scores can't be filed in a regulatory STR.
+4. **What's the strongest single visual proof?** The Obsidian dark terminal (`#09090B`) catching a live injected `RAT Account Takeover`, explaining it with a decoupled top-6 SHAP waterfall and interleaved cyber-financial timeline, tracing the 4-hop wash loop in the entity graph, and exporting a 7-section FIU-IND STR PDF in 55.98 ms.
+5. **What tone fits?** `polished` — *"institutional financial-crime terminal film"* (restrained, carbon-neutral, precision telemetry, zero neon hype or emojis).
+6. **What format & duration?** Landscape `1920×1080`, 30fps, `24.0s` (right inside the 15–25s launch-video window).
+7. **What claims must stay grounded?** Every metric matches `README.md` / `docs/BENCHMARK_RESULTS.json` (`--seed 42` synthetic benchmark): `680` accounts, `23,235` cyber events, `10,091` transactions, `0.9993` Test ROC-AUC, `0.9925` Test PR-AUC, `0.9883` Unseen-Account PR-AUC, `1.84% → 1.32%` Hard-Negative FPR, `25.50 ms` scoring p95, `5` Louvain rings, `3` wash loops, `55.98 ms` / `9,035 bytes` STR PDF, `5/5` live attack typologies caught, `113` passing tests, `0` audit issues. Explicitly labeled synthetic (`--seed 42`).
+8. **Privacy / placeholder policy?** Recreated UI screens use clearly synthetic placeholder IDs (`ACC_DEMO_041`, `CASE_DEMO_108`, `RING_DEMO_02`, `203.0.113.14` RFC 5737 test IP, `STR-DEMO-2026-0108`). No real database rows or secrets appear.
+9. **Audio plan?** Voiceover OFF. Bundled track `happy-beats-business-moves-vol-12-by-ende-dot-app.mp3` (109.96 BPM) at restrained volume fading under the final bell payoff, paired with low/medium HF-risk Kenney SFX (`impactSoft_medium_001.ogg`, `interface/click_002.ogg`, `casino/card-slide-1.ogg`, `impactBell_heavy_000.ogg`).
+
+## 2. Storyboard (`24.0s` @ 30fps, `1920×1080`)
+
+| # | Scene | Window | Beat / Cue Lock | Visual Action & Copy |
+|---|---|---|---|---|
+| 1 | **Hook & Brand Reveal** | `0.00–3.40s` | Minor grid `1.09s`, `2.19s` | `#09090B` obsidian canvas with subtle hairline grid. `"Fraud moves in milliseconds. / So does the signal."` Geometric cube SVG emblem + `CYBERFIN V2.1` + `Obsidian Intelligence Terminal`. |
+| 2 | **Live Operations & Adversarial Injector** | `3.40–8.60s` | Transition near `3.27s`; row staggers `4.39–5.34s`; cursor click `6.00s`; capture card `6.56s` | 6-metric segmented KPI ribbon (`680` accounts, `5` mule rings, `0.9993` ROC-AUC, `0.9925` PR-AUC, `25.5 ms` p95, `1.32%` Hard-Neg FPR). Left: Live Detection Stream table (`ACC_DEMO_*`). Right: Adversarial Injector where animated pointer clicks **Run** on **RAT Account Takeover** -> Incident Capture Card (`CASE_DEMO_108 · 78.62 Risk · 5 Events`). |
+| 3 | **Entity 360 & Decoupled SHAP** | `8.60–13.00s` | **Strong Cue #1: `8.74s`**; bars `9.29–10.37s` | Subject strip (`ACC_DEMO_041 · BLOCK · I4C Registry Hit`). Left: 4-Layer Score Fusion arc gauge (`78.6`) + 4 layer bars (`Rules`, `Graph`, `GraphSAGE GNN`, `LightGBM`). Right: Top-6 human-readable SHAP waterfall (crimson risk drivers vs emerald mitigating age factor). Bottom: Interleaved Cyber-Financial Timeline (`RAT Session` → `+01m 42s` → `VPN 203.0.113.14` → `+00m 58s` → `New Beneficiary` → `+02m 05s` → `IMPS ₹2,40,000`). |
+| 4 | **Network Graph & Wash Loops** | `13.00–17.40s` | **Strong Cue #2: `13.11s`**; cycle trace `14.20–15.84s` | Full-height `#09090B` heterogeneous SVG graph (`ACCOUNT`, `DEVICE`, `IP`). Animated crimson 4-hop circular wash-loop sweep (`1–3%` retained per hop). Right dossier: `RING_DEMO_02 · 5 Louvain Rings · 3 Wash Loops · GraphSAGE PR-AUC 1.0000 · Hard-Neg FPR 1.84% → 1.32%`. |
+| 5 | **FIU-IND STR PDF & Outro** | `17.35–24.00s` | **Strong Cue #3: `17.47s`**; final lockup bell `20.19s` | `FIU-IND FINnet 2.0 STR PDF` card (`PMLA 2002 · 7 Sections · 55.98 ms · 9,035 Bytes · google-genai Copilot`) + `113 Tests Passed · 0 Audit Issues`, transitioning cleanly at `20.19s` into centered `CYBERFIN V2.1` closing lockup with stack line and synthetic benchmark footnote (`--seed 42`). |
+
+## 3. Poster Frame Candidate
+- Extract candidate frames around `11.0s` (settled Entity 360 + SHAP + timeline), `15.9s` (settled wash-loop graph + dossier), and `19.6s` (final lockup), inspect visually, pick the single most compelling frame for `brag.jpg`, and bake it into frame 0 of `brag.mp4`.

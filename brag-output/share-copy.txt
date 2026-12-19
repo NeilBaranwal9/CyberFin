@@ -1,0 +1,2 @@
+Introducing CyberFin V2.1 (Obsidian Intelligence Terminal): real-time cyber-financial AML and money mule detection fusing RAT/VPN/impossible-travel telemetry, heterogeneous entity graphs with inductive PyTorch GraphSAGE, decoupled LightGBM + SHAP attribution, and 7-section FIU-IND FINnet 2.0 STR PDF reporting.
+Built with FastAPI, SQLAlchemy 2.0, LightGBM, PyTorch, ReportLab, and Streamlit (`--seed 42` synthetic benchmark: 0.9993 ROC-AUC, 0.9925 PR-AUC, 25.50 ms p95 scoring).
