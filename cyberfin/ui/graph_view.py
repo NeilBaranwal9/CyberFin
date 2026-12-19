@@ -1,20 +1,22 @@
-"""Interactive PyVis multi-entity network graph component with cycle highlighting."""
+"""Obsidian seamless multi-entity PyVis network graph with damped stabilization and floating legend."""
 from __future__ import annotations
 
 from typing import Any, Dict, List, Set, Tuple
 
 from pyvis.network import Network
 
+from cyberfin.ui.formatters import format_inr
 from cyberfin.ui.theme import (
-    ACCENT_AMBER,
-    ACCENT_CYAN,
-    ACCENT_EMERALD,
-    ACCENT_PURPLE,
-    ACCENT_ROSE,
+    ACCENT_CRITICAL,
+    ACCENT_HEALTHY,
+    ACCENT_WARNING,
     BG_CANVAS,
     TEXT_PRIMARY,
-    format_inr,
 )
+
+_DEVICE_COLOR = "#64748B"
+_IP_COLOR = "#3B82F6"
+_BEN_COLOR = "#F5A524"
 
 
 def _edge_category(edge_type: str) -> str:
@@ -33,9 +35,10 @@ def render_subgraph_html(
     show_devices: bool = True,
     show_ips: bool = True,
     highlight_cycles: bool = True,
-    height_px: int = 500,
+    height_px: int = 600,
+    show_legend: bool = True,
 ) -> str:
-    """Build self-contained dark SOC PyVis HTML string (`cdn_resources='in_line'`)."""
+    """Build self-contained Obsidian PyVis HTML (`cdn_resources='in_line'`) with zero neon slop."""
     nodes: List[Dict[str, Any]] = list(payload.get("nodes", []))
     edges: List[Dict[str, Any]] = list(payload.get("edges", []))
     cycles: List[Dict[str, Any]] = list(payload.get("cycles", []))
@@ -72,7 +75,6 @@ def render_subgraph_html(
         visible_node_ids.add(str(e["source"]))
         visible_node_ids.add(str(e["target"]))
 
-    # Always keep center/account nodes even if edge toggles hide links
     for n in nodes:
         nid = str(n["id"])
         etype = str(n.get("entity_type", "ACCOUNT")).upper()
@@ -95,50 +97,43 @@ def render_subgraph_html(
         is_center = bool(n.get("is_center", False))
 
         short_label = nid.replace("DEVICE::", "").replace("IP::", "")
-        if len(short_label) > 16:
-            short_label = short_label[:14] + "…"
+        if len(short_label) > 15:
+            short_label = short_label[:13] + "…"
 
         if etype == "DEVICE":
             shape = "hexagon"
-            bg_color = ACCENT_PURPLE
-            border_color = "#F43F5E" if is_suspect else "#C4B5FD"
-            size = 20
+            bg_color = _DEVICE_COLOR
+            border_color = ACCENT_CRITICAL if is_suspect else "#94A3B8"
+            size = 18
         elif etype == "IP":
             shape = "diamond"
-            bg_color = ACCENT_CYAN
-            border_color = "#F43F5E" if is_suspect else "#67E8F9"
-            size = 18
+            bg_color = _IP_COLOR
+            border_color = ACCENT_CRITICAL if is_suspect else "#93C5FD"
+            size = 16
         elif etype == "BENEFICIARY":
             shape = "triangle"
-            bg_color = ACCENT_AMBER
-            border_color = "#FDE68A"
-            size = 18
+            bg_color = _BEN_COLOR
+            border_color = "#FCD34D"
+            size = 16
         else:
             shape = "dot"
-            bg_color = ACCENT_ROSE if risk >= 75 else (ACCENT_AMBER if risk >= 45 else ACCENT_EMERALD)
-            border_color = "#FFFFFF" if is_center else ("#FB7185" if status == "FROZEN" or is_confirmed else "#1F2937")
-            size = 26 if is_center else (22 if (status == "FROZEN" or is_confirmed or nid in cycle_nodes) else 17)
+            bg_color = ACCENT_CRITICAL if risk >= 75 else (ACCENT_WARNING if risk >= 45 else ACCENT_HEALTHY)
+            border_color = "#F4F4F5" if is_center else (ACCENT_CRITICAL if (status == "FROZEN" or is_confirmed or is_suspect) else "#27272A")
+            size = 22 if is_center else (18 if (status == "FROZEN" or is_confirmed or nid in cycle_nodes) else 14)
 
-        border_width = 5 if (status == "FROZEN" or is_confirmed or is_center) else (3 if is_suspect or nid in cycle_nodes else 1.5)
-        shadow = {
-            "enabled": bool(status == "FROZEN" or is_confirmed or is_suspect or (highlight_cycles and nid in cycle_nodes)),
-            "color": "#F43F5E" if (status == "FROZEN" or is_confirmed or is_suspect) else "#F59E0B",
-            "size": 16,
-            "x": 0,
-            "y": 0,
-        }
+        border_width = 3.5 if (is_center or status == "FROZEN" or is_confirmed) else (2.5 if is_suspect or nid in cycle_nodes else 1.2)
         title_lines = [
             f"{etype}: {nid}",
-            f"Risk: {risk:.1f}" if etype == "ACCOUNT" else f"Suspect Registry: {'YES' if is_suspect else 'NO'}",
+            f"Risk: {risk:.1f}" if etype == "ACCOUNT" else f"Registry Hit: {'Yes' if is_suspect else 'No'}",
         ]
         if etype == "ACCOUNT":
             title_lines.append(f"Status: {status}")
             if is_confirmed:
-                title_lines.append("Confirmed Mule Case: YES")
+                title_lines.append("Confirmed Mule: Yes")
         if is_suspect:
             title_lines.append("I4C / Consortium Match")
         if highlight_cycles and nid in cycle_nodes:
-            title_lines.append("Wash-Loop Cycle Member")
+            title_lines.append("Wash-Loop Member")
 
         net.add_node(
             nid,
@@ -148,8 +143,8 @@ def render_subgraph_html(
             size=size,
             color={"background": bg_color, "border": border_color, "highlight": {"background": bg_color, "border": "#FFFFFF"}},
             borderWidth=border_width,
-            shadow=shadow,
-            font={"color": TEXT_PRIMARY, "size": 11, "face": "JetBrains Mono, monospace"},
+            shadow={"enabled": False},
+            font={"color": "#E4E4E7", "size": 10, "face": "JetBrains Mono, monospace"},
         )
 
     for e in filtered_edges:
@@ -162,20 +157,20 @@ def render_subgraph_html(
         amt = float(e.get("amount", 0.0))
         in_cycle = highlight_cycles and (src, dst) in cycle_edges
         if in_cycle:
-            color = ACCENT_ROSE
-            width = 3.6
+            color = ACCENT_CRITICAL
+            width = 2.8
             dashes = False
         elif cat == "DEVICE":
-            color = "rgba(139,92,246,0.70)"
-            width = 1.6
+            color = "rgba(148,163,184,0.45)"
+            width = 1.2
             dashes = True
         elif cat == "IP":
-            color = "rgba(6,182,212,0.65)"
-            width = 1.4
+            color = "rgba(59,130,246,0.45)"
+            width = 1.2
             dashes = True
         else:
-            color = "rgba(148,163,184,0.55)"
-            width = 2.0 if amt >= 50000 else 1.2
+            color = "rgba(244,244,245,0.28)"
+            width = 1.8 if amt >= 50000 else 1.0
             dashes = False
 
         label = f"{format_inr(amt)}" if (cat == "TXN" and amt >= 40000 and in_cycle) else ""
@@ -185,14 +180,79 @@ def render_subgraph_html(
     net.set_options(
         """
         {
-          "interaction": { "hover": true, "navigationButtons": false, "keyboard": false },
+          "interaction": { "hover": true, "navigationButtons": false, "keyboard": false, "tooltipDelay": 120 },
           "physics": {
             "enabled": true,
-            "barnesHut": { "gravitationalConstant": -4200, "springLength": 135, "springConstant": 0.035, "damping": 0.14 },
-            "stabilization": { "enabled": true, "iterations": 120 }
+            "barnesHut": { "gravitationalConstant": -4800, "springLength": 140, "springConstant": 0.04, "damping": 0.25 },
+            "stabilization": { "enabled": true, "iterations": 160, "fit": true }
           },
-          "edges": { "smooth": { "type": "dynamic" }, "font": { "color": "#FB7185", "size": 10, "strokeWidth": 0 } }
+          "edges": { "smooth": { "type": "continuous" }, "font": { "color": "#F87171", "size": 10, "strokeWidth": 0 } }
         }
         """
     )
-    return net.generate_html(notebook=False)
+
+    raw_html = net.generate_html(notebook=False)
+
+    # Seamless Obsidian frame, zero outer white margin, turn physics off once stabilized
+    polish_css = f"""
+    <style>
+      html, body {{
+        margin: 0 !important;
+        padding: 0 !important;
+        background: {BG_CANVAS} !important;
+        overflow: hidden !important;
+      }}
+      #mynetwork {{
+        border: 1px solid rgba(255,255,255,0.08) !important;
+        border-radius: 8px !important;
+        background: {BG_CANVAS} !important;
+      }}
+      .card {{
+        background: {BG_CANVAS} !important;
+        border: none !important;
+      }}
+      .ob-graph-legend {{
+        position: fixed;
+        top: 10px;
+        left: 10px;
+        z-index: 20;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 10px;
+        padding: 6px 10px;
+        background: rgba(17,17,20,0.92);
+        border: 1px solid rgba(255,255,255,0.08);
+        border-radius: 6px;
+        font-family: 'JetBrains Mono', monospace;
+        font-size: 10px;
+        color: #A1A1AA;
+        pointer-events: none;
+      }}
+      .ob-lg-item {{ display: inline-flex; align-items: center; gap: 5px; }}
+      .ob-lg-sw {{ width: 8px; height: 8px; display: inline-block; }}
+    </style>
+    """
+    legend_html = ""
+    if show_legend:
+        legend_html = (
+            '<div class="ob-graph-legend">'
+            '<span class="ob-lg-item"><span class="ob-lg-sw" style="border-radius:50%;background:#E5484D;"></span>High Risk</span>'
+            '<span class="ob-lg-item"><span class="ob-lg-sw" style="border-radius:50%;background:#F5A524;"></span>Medium</span>'
+            '<span class="ob-lg-item"><span class="ob-lg-sw" style="border-radius:50%;background:#30A46C;"></span>Low</span>'
+            '<span class="ob-lg-item"><span class="ob-lg-sw" style="background:#64748B;"></span>Device</span>'
+            '<span class="ob-lg-item"><span class="ob-lg-sw" style="transform:rotate(45deg);background:#3B82F6;"></span>IP</span>'
+            '<span class="ob-lg-item"><span class="ob-lg-sw" style="width:12px;height:2px;background:#E5484D;"></span>Wash Loop</span>'
+            '</div>'
+        )
+    stabilize_js = """
+    <script>
+      if (typeof network !== 'undefined') {
+        network.once('stabilizationIterationsDone', function () {
+          network.setOptions({ physics: false });
+        });
+      }
+    </script>
+    """
+    raw_html = raw_html.replace("</head>", polish_css + "</head>", 1)
+    raw_html = raw_html.replace("</body>", legend_html + stabilize_js + "</body>", 1)
+    return raw_html
