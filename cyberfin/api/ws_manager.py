@@ -34,7 +34,7 @@ class ConnectionManager:
         for ws in list(self.active):
             try:
                 await ws.send_json(message)
-            except Exception as exc:
+            except (OSError, RuntimeError, ValueError) as exc:
                 logger.debug("WebSocket client dropped during broadcast: %s", type(exc).__name__)
                 dead.append(ws)
         for ws in dead:

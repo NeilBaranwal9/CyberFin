@@ -256,7 +256,7 @@ def get_stats():
     try:
         from gnn_risk_scorer import gnn_scorer
         gnn_enabled = gnn_scorer is not None and gnn_scorer.is_loaded
-    except Exception as exc:
+    except (ImportError, OSError, RuntimeError, ValueError) as exc:
         logger.debug("GNN status unavailable: %s", exc)
 
     return {

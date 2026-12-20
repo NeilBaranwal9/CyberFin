@@ -244,7 +244,7 @@ class Neo4jGraphStore:
             self._last_failed_connect = 0.0
             self.ensure_constraints()
             return True
-        except Exception as exc:
+        except (OSError, RuntimeError, ValueError, TimeoutError) as exc:
             logger.debug("Neo4j unreachable at %s (%s); falling back to NetworkX.", self.uri, type(exc).__name__)
             self.close()
             self._last_failed_connect = time.monotonic()

@@ -128,6 +128,18 @@ class PlatformState:
                     self.graph_backend = "networkx"
             self._refresh_gnn_probs()
 
+    def _try_neo4j_gnn_probs(self, accs: List[str]) -> bool:
+        if self.graph_backend != "neo4j" or not self.neo4j_store.ensure_available():
+            return False
+        try:
+            fmap = {a: {**self.ctx.extract_latest_account_features(a), **self.g_metrics.get(a, {})} for a in accs}
+            self.gnn_probs = score_accounts_from_neo4j(self.neo4j_store, self.scorer.gnn_model, self.scorer.gnn_artifact, GNN_FEATURE_COLUMNS, fmap)
+            return bool(self.gnn_probs)
+        except Exception as exc:
+            logger.warning("Neo4j GNN bridge failed (%s); falling back to NetworkX.", exc)
+            self.graph_backend = "networkx"
+            return False
+
     def _refresh_gnn_probs(self) -> None:
         self.gnn_probs = {}
         if self.scorer is None or self.scorer.gnn_model is None or self.scorer.gnn_artifact is None:
@@ -135,35 +147,13 @@ class PlatformState:
         if self.graph_eng is None or self.ctx is None or not self.graph_eng.account_ids:
             return
         accs = list(self.graph_eng.account_ids)
-        if self.graph_backend == "neo4j" and self.neo4j_store.ensure_available():
-            try:
-                fmap = {a: {**self.ctx.extract_latest_account_features(a), **self.g_metrics.get(a, {})} for a in accs}
-                self.gnn_probs = score_accounts_from_neo4j(
-                    self.neo4j_store,
-                    self.scorer.gnn_model,
-                    self.scorer.gnn_artifact,
-                    GNN_FEATURE_COLUMNS,
-                    fmap,
-                )
-                if self.gnn_probs:
-                    return
-            except Exception as exc:
-                logger.warning("Neo4j GNN bridge failed (%s); falling back to NetworkX.", exc)
-                self.graph_backend = "networkx"
+        if self._try_neo4j_gnn_probs(accs):
+            return
         n2i = {a: i for i, a in enumerate(accs)}
-        rows = [
-            [float({**self.ctx.extract_latest_account_features(a), **self.g_metrics.get(a, {})}.get(c, 0.0)) for c in GNN_FEATURE_COLUMNS]
-            for a in accs
-        ]
+        rows = [[float({**self.ctx.extract_latest_account_features(a), **self.g_metrics.get(a, {})}.get(c, 0.0)) for c in GNN_FEATURE_COLUMNS] for a in accs]
         mat = np.nan_to_num(np.asarray(rows, dtype=np.float32), nan=0.0, posinf=0.0, neginf=0.0)
         try:
-            probs = predict_gnn_probabilities(
-                self.scorer.gnn_model,
-                self.scorer.gnn_artifact,
-                GNN_FEATURE_COLUMNS,
-                mat,
-                self.graph_eng.account_edge_index(n2i),
-            )
+            probs = predict_gnn_probabilities(self.scorer.gnn_model, self.scorer.gnn_artifact, GNN_FEATURE_COLUMNS, mat, self.graph_eng.account_edge_index(n2i))
             self.gnn_probs = {a: float(probs[i]) for i, a in enumerate(accs)}
         except Exception as exc:
             logger.warning("GNN batch refresh failed: %s", exc)
@@ -209,6 +199,58 @@ class PlatformState:
             )
             session.flush()
 
+    def _compute_assessment(self, account_id: str, merged: Dict[str, float]) -> Dict[str, Any]:
+        if self.scorer is not None:
+            return self.scorer.score_feature_vector(
+                entity_id=account_id,
+                features=merged,
+                entity_type="ACCOUNT",
+                gnn_probability=self.gnn_probs.get(account_id, 0.0),
+            )
+        from cyberfin.engine.rules import evaluate_rules
+        from cyberfin.engine.scorer import _decision_from_score
+
+        r_score, rules = evaluate_rules(merged)
+        return {
+            "entity_type": "ACCOUNT",
+            "entity_id": account_id,
+            "final_risk_score": r_score,
+            "rule_score": r_score,
+            "graph_score": 0.0,
+            "ml_probability": 0.0,
+            "gnn_probability": 0.0,
+            "decision": _decision_from_score(r_score),
+            "triggered_rules": rules,
+            "shap_contributions": [],
+            "latency_ms": 1.0,
+            "model_version": "rule-fallback",
+        }
+
+    def _upsert_live_case(self, session: Any, account_id: str, assessment: Dict[str, Any], now: datetime) -> str:
+        score = float(assessment["final_risk_score"])
+        priority = "CRITICAL" if score >= 80 else "HIGH"
+        existing = session.execute(
+            select(Case).where(Case.account_id == account_id, Case.status.in_(["OPEN", "IN_REVIEW", "ESCALATED"]))
+        ).scalars().first()
+        if existing is not None:
+            existing.priority = priority
+            existing.updated_at = now
+            return existing.case_id
+        case_id = f"CASE_{account_id}_{uuid4().hex[:6].upper()}"
+        session.add(
+            Case(
+                case_id=case_id,
+                account_id=account_id,
+                priority=priority,
+                status="OPEN",
+                analyst_notes=f"Auto-opened by live scoring ({assessment['decision']}).",
+                sla_due_at=now + timedelta(hours=12 if score >= 80 else 48),
+                created_at=now,
+                updated_at=now,
+            )
+        )
+        return case_id
+
     def _score_and_persist_account(
         self,
         account_id: str,
@@ -220,40 +262,12 @@ class PlatformState:
             self.reload_artifacts_and_cache()
         assert self.ctx is not None
         f1 = self.ctx.extract_account_features(account_id, as_of, tx_amount=tx_amount, counterparty_id=counterparty_id)
-        gm = self.g_metrics.get(account_id, {c: 0.0 for c in GRAPH_FEATURE_COLUMNS})
-        merged = {**f1, **gm}
-        if self.scorer is None:
-            # Emergency deterministic rule fallback if model artifacts are absent
-            from cyberfin.engine.rules import evaluate_rules
-
-            r_score, rules = evaluate_rules(merged)
-            assessment = {
-                "entity_type": "ACCOUNT",
-                "entity_id": account_id,
-                "final_risk_score": r_score,
-                "rule_score": r_score,
-                "graph_score": 0.0,
-                "ml_probability": 0.0,
-                "gnn_probability": 0.0,
-                "decision": "BLOCK" if r_score >= 80 else "HOLD" if r_score >= 65 else "CHALLENGE" if r_score >= 45 else "ALLOW",
-                "triggered_rules": rules,
-                "shap_contributions": [],
-                "latency_ms": 1.0,
-                "model_version": "rule-fallback",
-            }
-        else:
-            assessment = self.scorer.score_feature_vector(
-                entity_id=account_id,
-                features=merged,
-                entity_type="ACCOUNT",
-                gnn_probability=self.gnn_probs.get(account_id, 0.0),
-            )
-
+        merged = {**f1, **self.g_metrics.get(account_id, {c: 0.0 for c in GRAPH_FEATURE_COLUMNS})}
+        assessment = self._compute_assessment(account_id, merged)
         self.latencies_ms.append(float(assessment["latency_ms"]))
         self.events_scored_total += 1
         case_id: Optional[str] = None
         now = _utc_now()
-
         with session_scope(self.engine) as session:
             acc = self._ensure_account(session, account_id)
             acc.risk_score = float(assessment["final_risk_score"])
@@ -275,27 +289,7 @@ class PlatformState:
             )
             if assessment["final_risk_score"] >= 70.0:
                 self.alerts_triggered_total += 1
-                existing_case = session.execute(
-                    select(Case).where(Case.account_id == account_id, Case.status.in_(["OPEN", "IN_REVIEW", "ESCALATED"]))
-                ).scalars().first()
-                if existing_case is not None:
-                    existing_case.priority = "CRITICAL" if assessment["final_risk_score"] >= 80 else "HIGH"
-                    existing_case.updated_at = now
-                    case_id = existing_case.case_id
-                else:
-                    case_id = f"CASE_{account_id}_{uuid4().hex[:6].upper()}"
-                    session.add(
-                        Case(
-                            case_id=case_id,
-                            account_id=account_id,
-                            priority="CRITICAL" if assessment["final_risk_score"] >= 80 else "HIGH",
-                            status="OPEN",
-                            analyst_notes=f"Auto-opened by live scoring ({assessment['decision']}).",
-                            sla_due_at=now + timedelta(hours=12 if assessment["final_risk_score"] >= 80 else 48),
-                            created_at=now,
-                            updated_at=now,
-                        )
-                    )
+                case_id = self._upsert_live_case(session, account_id, assessment, now)
         return assessment, case_id
 
     def ingest_transaction(self, payload: Dict[str, Any]) -> Dict[str, Any]:

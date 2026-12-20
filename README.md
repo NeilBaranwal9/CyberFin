@@ -63,10 +63,9 @@ flowchart LR
 
 | Quality Gate | Verified Result |
 |---|---|
-| **Repowise Average Health** (`--counts everything`, `75` files) | **9.50 / 10.0** (production average: **9.45 / 10.0**, `59` files) |
-| **Repowise Hotspot Health** (`--counts everything`) | **9.23 / 10.0** (`structure_hotspot`: **0.17**, `maintainability_hotspot`: **9.84**, `performance_hotspot`: **10.00**) |
-| **Files Below 9.0 / 10.0** | **4** (worst performer: `7.48`, `detection_engine.py`, shifted by relative git change-entropy percentile after deleting 14 legacy Python files) |
-| **Static Anti-Hardcoding Audit** (`scripts/audit_codebase.py`) | **0 issues** (`68` source Python files, `requirements.txt`, `README.md`) |
+| **Repowise Average Health** (`--recompute`, `86` files) | **9.46 / 10.0** (production average: **9.38 / 10.0**, `92.5%` excellent / `0` needs work) |
+| **Repowise Hotspot Health** (`--recompute`) | **9.04 / 10.0** (`0.21` code shape, `0.33` history deduction) |
+| **Static Anti-Hardcoding Audit** (`scripts/audit_codebase.py`) | **0 issues** (`69` source Python files, `requirements.txt`, `README.md`) |
 | **Full Automated Test Suite** (`pytest tests/ -v --tb=short`) | **120 passed, 1 skipped** (legacy, regression, DB, ML, Neo4j/GNN, streaming, E2E API, Streamlit `AppTest`) |
 
 ---
@@ -239,7 +238,7 @@ CyberFin/
 │   ├── simulator/                 # constants.py, ecosystem.py, live_stream.py
 │   ├── engine/                    # features, rules, graph_engine, gnn_model, ml_pipeline, scorer, copilot
 │   ├── graph/                     # neo4j_store.py (Neo4j 5 UNWIND sync, Cypher AML queries & fallback)
-│   ├── streaming/                 # broker.py (aiokafka/Redpanda + async queue), fast_worker.py (O(1) batch scorer)
+│   ├── streaming/                 # broker.py (aiokafka/Redpanda + async queue), sliding_window.py, fast_worker.py
 │   ├── api/                       # 8 FastAPI routers (incl. routes_stream.py), schemas.py, state.py, ws_manager.py
 │   ├── reporting/                 # sar_pdf.py (pure-Python reportlab FIU-IND STR PDF)
 │   └── ui/                        # theme, components, formatters, data_client, charts, graph_view, views/
@@ -287,7 +286,7 @@ python scripts/audit_codebase.py     # Hard gate: 0 hardcoded IDs, legacy SDKs, 
 python scripts/bootstrap.py          # Idempotent DB seed + ML artifact bootstrap
 python scripts/benchmark.py          # Isolated temp-DB latency, ML, ring, injector & PDF benchmark
 python scripts/load_test.py          # Isolated 3,000-tx HTTP streaming load test (672.82 E2E TPS)
-repowise health --recompute          # Code-health gate (average & hotspot > 9.0 / 10)
+repowise health --recompute          # Code-health gate: 9.46 average / 9.04 hotspot (86 files)
 pytest tests/ -v --tb=short          # Full suite: 120 passed, 1 skipped (live Neo4j opt-in)
 ```
 

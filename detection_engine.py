@@ -335,7 +335,7 @@ class CyberFinDetector:
             try:
                 from gnn_risk_scorer import get_gnn_risk
                 gnn_score = get_gnn_risk(acc)
-            except Exception as exc:
+            except (ImportError, OSError, RuntimeError, ValueError) as exc:
                 logger.debug("GNN scoring skipped for %s: %s", acc, exc)
 
         cyber_flags = self.detect_cyber_anomalies(acc, reference_time=reference_time)

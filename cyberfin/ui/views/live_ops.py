@@ -184,28 +184,32 @@ def _render_priority_watchlist(accounts_list: list[Dict[str, Any]]) -> None:
                 _jump_to_entity(row["account_id"])
 
 
-def render(client: CyberFinUIClient, summary: Optional[Dict[str, Any]] = None) -> None:
-    summary = summary or client.get_dashboard_summary()
+def _build_topbar_pills(summary: Dict[str, Any]) -> str:
     graph_lbl = "Neo4j" if str(summary.get("graph_backend", "")).lower() == "neo4j" else "NetworkX"
     stream_lbl = "Kafka" if str(summary.get("broker_backend", "")).lower() == "kafka" else "Async Queue"
-    tps_pill_text = f"{float(summary.get('peak_tps', 0.0)):,.0f} TPS"
-    extra_pills = (
+    tps_text = f"{float(summary.get('peak_tps', 0.0)):,.0f} TPS"
+    return (
         f'{render_status_pill(graph_lbl, "healthy" if graph_lbl == "Neo4j" else "neutral")}'
         f'{render_status_pill(stream_lbl, "healthy" if stream_lbl == "Kafka" else "neutral")}'
-        f'{render_status_pill(tps_pill_text, "neutral")}'
+        f'{render_status_pill(tps_text, "neutral")}'
     )
-    st.markdown(render_top_command_bar("Live Operations", "Cyber-financial fusion stream and adversarial testing.", mode_label=client.mode_label, model_version=str(summary.get("model_version", "")), p95_latency_ms=float(summary.get("p95_latency_ms", 0.0)), right_extra_html=extra_pills), unsafe_allow_html=True)
-    st.markdown(
-        render_kpi_strip([
-            {"label": "Accounts", "value": f"{summary['total_accounts']:,}", "sub": f"{summary['frozen_accounts']} frozen"},
-            {"label": "Critical Alerts", "value": f"{summary['critical_alerts']}", "sub": f"{summary['high_alerts']} elevated", "tone": "critical" if summary["critical_alerts"] > 0 else "healthy"},
-            {"label": "Open Cases", "value": f"{summary['open_cases']}", "sub": "Triage active"},
-            {"label": "Mule Rings", "value": f"{summary['active_mule_rings']}", "sub": "Louvain + cycles", "tone": "warning" if summary["active_mule_rings"] > 0 else "healthy"},
-            {"label": "Blocked Vol", "value": format_inr_compact(summary["blocked_volume_inr"]), "sub": "Cumulative INR"},
-            {"label": "Test PR-AUC", "value": f"{summary['model_pr_auc']:.4f}", "sub": f"ROC {summary['model_roc_auc']:.4f}", "tone": "healthy"},
-        ]),
-        unsafe_allow_html=True,
-    )
+
+
+def _kpi_items(summary: Dict[str, Any]) -> list[Dict[str, Any]]:
+    return [
+        {"label": "Accounts", "value": f"{summary['total_accounts']:,}", "sub": f"{summary['frozen_accounts']} frozen"},
+        {"label": "Critical Alerts", "value": f"{summary['critical_alerts']}", "sub": f"{summary['high_alerts']} elevated", "tone": "critical" if summary["critical_alerts"] > 0 else "healthy"},
+        {"label": "Open Cases", "value": f"{summary['open_cases']}", "sub": "Triage active"},
+        {"label": "Mule Rings", "value": f"{summary['active_mule_rings']}", "sub": "Louvain + cycles", "tone": "warning" if summary["active_mule_rings"] > 0 else "healthy"},
+        {"label": "Blocked Vol", "value": format_inr_compact(summary["blocked_volume_inr"]), "sub": "Cumulative INR"},
+        {"label": "Test PR-AUC", "value": f"{summary['model_pr_auc']:.4f}", "sub": f"ROC {summary['model_roc_auc']:.4f}", "tone": "healthy"},
+    ]
+
+
+def render(client: CyberFinUIClient, summary: Optional[Dict[str, Any]] = None) -> None:
+    summary = summary or client.get_dashboard_summary()
+    st.markdown(render_top_command_bar("Live Operations", "Cyber-financial fusion stream and adversarial testing.", mode_label=client.mode_label, model_version=str(summary.get("model_version", "")), p95_latency_ms=float(summary.get("p95_latency_ms", 0.0)), right_extra_html=_build_topbar_pills(summary)), unsafe_allow_html=True)
+    st.markdown(render_kpi_strip(_kpi_items(summary)), unsafe_allow_html=True)
 
     col_left, col_right = st.columns([2.55, 0.98], gap="medium")
     accounts_list = client.list_accounts(limit=1000)

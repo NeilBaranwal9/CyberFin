@@ -57,7 +57,7 @@ Create a short, institutional launch/explainer brag video for **CyberFin V2.1 �
 2. **Live Operations & Adversarial Injector** — `5.2s` — 6-metric KPI strip + detection stream + animated click on `RAT Account Takeover` -> capture card (`78.62` risk, `CASE_DEMO_108`)
 3. **Entity 360 & Decoupled SHAP** — `4.4s` — Subject strip + arc gauge (`78.6`) + 4-layer bars + top-6 SHAP waterfall + interleaved cyber-financial timeline
 4. **Network Graph & Wash Loops** — `4.4s` — Heterogeneous entity graph (`ACCOUNT`, `DEVICE`, `IP`) + animated 4-hop wash loop + Louvain ring dossier (`5` rings, `3` loops, `1.84% -> 1.32%` Hard-Neg FPR)
-5. **FIU-IND STR PDF & Outro** — `6.65s` — 7-section FINnet 2.0 STR PDF card (`55.98 ms`, `9,035 bytes`) + `113` tests / `0` audit issues -> clean closing `CYBERFIN V2.1` lockup at `20.19s`
+5. **FIU-IND STR PDF & Outro** — `6.65s` — 7-section FINnet 2.0 STR PDF card (`55.98 ms`, `9,035 bytes`) + `120` tests / `0` audit issues / `Repowise 9.46/10` -> clean closing `CYBERFIN V2.1` lockup at `20.19s` (`672.8 TPS E2E`)
 
 ## Audio
 - Audio role: sparse professional accents over a clean steady bed

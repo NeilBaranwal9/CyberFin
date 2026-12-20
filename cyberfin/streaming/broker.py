@@ -68,34 +68,30 @@ class InMemoryAsyncBroker:
         self.published_counts[topic] = self.published_counts.get(topic, 0) + len(payloads)
         return len(payloads)
 
+    @staticmethod
+    def _pull_ready(q: asyncio.Queue[Dict[str, Any]], batch: List[Dict[str, Any]], max_items: int) -> None:
+        while len(batch) < max_items and not q.empty():
+            batch.append(q.get_nowait())
+
     async def drain_batch(
         self,
         topic: str,
         max_items: int = 64,
         flush_ms: float = 25.0,
     ) -> List[Dict[str, Any]]:
-        q = self._queue(topic)
         if max_items <= 0:
             return []
+        q = self._queue(topic)
         batch: List[Dict[str, Any]] = []
+        self._pull_ready(q, batch, max_items)
         deadline = time.monotonic() + (max(1.0, flush_ms) / 1000.0)
-
-        # Grab immediately available items first for low overhead under burst load
-        while len(batch) < max_items and not q.empty():
-            batch.append(q.get_nowait())
-        if len(batch) >= max_items:
-            return batch
-
-        # If queue wasn't full, wait up to flush_ms to coalesce a micro-batch
         while len(batch) < max_items:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 break
             try:
-                item = await asyncio.wait_for(q.get(), timeout=remaining)
-                batch.append(item)
-                while len(batch) < max_items and not q.empty():
-                    batch.append(q.get_nowait())
+                batch.append(await asyncio.wait_for(q.get(), timeout=remaining))
+                self._pull_ready(q, batch, max_items)
             except asyncio.TimeoutError:
                 break
         return batch
@@ -187,7 +183,7 @@ class KafkaEventBroker:
             self.backend = "kafka"
             self.degraded_from_kafka = False
             self.started = True
-        except Exception as exc:
+        except (OSError, RuntimeError, ValueError, TimeoutError) as exc:
             logger.warning(
                 "Kafka broker unreachable at %s (%s); failing open to InMemoryAsyncBroker.",
                 self.bootstrap_servers,
@@ -202,13 +198,13 @@ class KafkaEventBroker:
         for consumer in list(self._consumers.values()):
             try:
                 await consumer.stop()
-            except Exception as exc:
+            except (OSError, RuntimeError, ValueError) as exc:
                 logger.debug("Ignoring consumer stop error: %s", type(exc).__name__)
         self._consumers.clear()
         if self._producer is not None:
             try:
                 await self._producer.stop()
-            except Exception as exc:
+            except (OSError, RuntimeError, ValueError) as exc:
                 logger.debug("Ignoring producer stop error: %s", type(exc).__name__)
             self._producer = None
 

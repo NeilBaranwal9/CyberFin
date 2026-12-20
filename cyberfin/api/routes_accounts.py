@@ -132,19 +132,32 @@ def _assessment_decision(ra: Any, acc: Any) -> str:
 
 
 def _build_assessment_payload(state: Any, acc: Any, ra: Any, account_id: str) -> Dict[str, Any]:
-    has_ra = ra is not None
+    if ra is None:
+        return {
+            "final_risk_score": float(acc.risk_score),
+            "rule_score": 0.0,
+            "graph_score": 0.0,
+            "ml_probability": 0.0,
+            "gnn_probability": round(float(state.gnn_probs.get(account_id, 0.0)), 5),
+            "decision": _assessment_decision(None, acc),
+            "triggered_rules": [],
+            "shap_contributions": [],
+            "shap_base_value": _compute_shap_base_value(state),
+            "latency_ms": 0.0,
+            "model_version": "unknown",
+        }
     return {
-        "final_risk_score": float(ra.final_risk_score if has_ra else acc.risk_score),
-        "rule_score": float(ra.rule_score) if has_ra else 0.0,
-        "graph_score": float(ra.graph_score) if has_ra else 0.0,
-        "ml_probability": float(ra.ml_probability) if has_ra else 0.0,
+        "final_risk_score": float(ra.final_risk_score),
+        "rule_score": float(ra.rule_score),
+        "graph_score": float(ra.graph_score),
+        "ml_probability": float(ra.ml_probability),
         "gnn_probability": round(float(state.gnn_probs.get(account_id, 0.0)), 5),
         "decision": _assessment_decision(ra, acc),
-        "triggered_rules": _safe_json_loads(ra.triggered_rules_json, []) if has_ra else [],
-        "shap_contributions": _safe_json_loads(ra.shap_contributions_json, []) if has_ra else [],
+        "triggered_rules": _safe_json_loads(ra.triggered_rules_json, []),
+        "shap_contributions": _safe_json_loads(ra.shap_contributions_json, []),
         "shap_base_value": _compute_shap_base_value(state),
-        "latency_ms": float(ra.latency_ms) if has_ra else 0.0,
-        "model_version": ra.model_version if has_ra else "unknown",
+        "latency_ms": float(ra.latency_ms),
+        "model_version": ra.model_version,
     }
 
 
