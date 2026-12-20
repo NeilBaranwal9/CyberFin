@@ -75,12 +75,23 @@ def test_dashboard_boots_and_navigates_all_six_views(isolated_ui_env: Path) -> N
     at.run(timeout=45)
     assert len(at.exception) == 0, f"Initial boot raised: {at.exception}"
 
-    # Verify Obsidian KPI strip is populated with live data
+    # Verify Obsidian KPI strip & streaming/graph telemetry are populated with live data
     joined_md = "\n".join(m.value for m in at.markdown)
     assert "Accounts" in joined_md
     assert "Mule Rings" in joined_md
     assert "Test PR-AUC" in joined_md
     assert "Adversarial Injector" in joined_md
+    assert "Graph" in joined_md
+    assert "Stream" in joined_md
+    assert "Peak TPS" in joined_md
+
+    # Trigger 250-tx streaming burst stress test cleanly on isolated temp DB
+    burst_btn = next(b for b in at.button if b.key == "inj_btn_burst_250")
+    burst_btn.click().run(timeout=60)
+    assert len(at.exception) == 0, f"Burst 250 Txns raised: {at.exception}"
+    burst_md = "\n".join(m.value for m in at.markdown)
+    assert "Burst Complete" in burst_md
+    assert "txns/s" in burst_md
 
     # Navigate across all 6 flat sidebar navigation views
     for nav_key, expected_title in NAV_BUTTON_KEYS:

@@ -94,6 +94,9 @@ def _render_sidebar(client: CyberFinUIClient, summary: dict, active_view: str, o
         mode_short, dot_color = ("API", "#30A46C") if is_api else ("EMBEDDED", "#A1A1AA")
         model_ver = str(summary.get("model_version", "unknown"))
         ver_short = model_ver[-14:] if len(model_ver) > 14 else model_ver
+        graph_lbl = "Neo4j" if str(summary.get("graph_backend", "")).lower() == "neo4j" else "NetworkX"
+        stream_lbl = "Kafka" if str(summary.get("broker_backend", "")).lower() == "kafka" else "Async Queue"
+        peak_tps = float(summary.get("peak_tps", 0.0))
         st.markdown(
             '<div style="height:28px;"></div>'
             '<div style="background:#111114;border:1px solid rgba(255,255,255,0.08);border-radius:8px;padding:11px 12px;margin-bottom:8px;">'
@@ -103,6 +106,9 @@ def _render_sidebar(client: CyberFinUIClient, summary: dict, active_view: str, o
             f'<span style="width:6px;height:6px;border-radius:50%;background:{dot_color};display:inline-block;"></span>{esc(mode_short)}</span></div>'
             '<div class="ob-mono" style="font-size:0.70rem;color:#A1A1AA;line-height:1.75;">'
             f'<div style="display:flex;justify-content:space-between;gap:8px;"><span>Model</span><span style="color:#E4E4E7;overflow:hidden;text-overflow:ellipsis;">{esc(ver_short)}</span></div>'
+            f'<div style="display:flex;justify-content:space-between;"><span>Graph</span><span style="color:#E4E4E7;">{esc(graph_lbl)}</span></div>'
+            f'<div style="display:flex;justify-content:space-between;"><span>Stream</span><span style="color:#E4E4E7;">{esc(stream_lbl)}</span></div>'
+            f'<div style="display:flex;justify-content:space-between;"><span>Peak TPS</span><span style="color:#4CC38A;">{peak_tps:,.0f}</span></div>'
             f'<div style="display:flex;justify-content:space-between;"><span>p95 Lat</span><span style="color:#F4F4F5;">{float(summary.get("p95_latency_ms", 0.0)):.1f} ms</span></div>'
             f'<div style="display:flex;justify-content:space-between;"><span>Crit Cases</span><span style="color:#F87171;">{open_crit_count}</span></div></div></div>',
             unsafe_allow_html=True,

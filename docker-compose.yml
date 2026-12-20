@@ -1,8 +1,10 @@
-# CyberFin V2 — Docker Compose Stack
-# Default (SQLite, zero external DB setup):
+# CyberFin V2.1 — Docker Compose Stack
+# Default (SQLite + in-memory async broker + NetworkX, zero external setup):
 #   docker compose up --build
-# Enterprise PostgreSQL profile:
+# PostgreSQL only:
 #   docker compose --profile postgres up --build
+# Full Enterprise Topology (Redpanda/Kafka + Neo4j 5 + Postgres 16):
+#   docker compose --profile enterprise up --build
 
 services:
   backend:
@@ -22,6 +24,7 @@ services:
     environment:
       - DATABASE_URL=${DATABASE_URL:-sqlite:////app/data/cyberfin.db}
       - USE_NEO4J=${USE_NEO4J:-false}
+      - KAFKA_BOOTSTRAP_SERVERS=${KAFKA_BOOTSTRAP_SERVERS:-}
       - CORS_ORIGINS=${CORS_ORIGINS:-http://localhost:8501,http://127.0.0.1:8501}
     volumes:
       - cyberfin_data:/app/data
@@ -80,10 +83,78 @@ services:
     networks:
       - cyberfin-network
 
+  redpanda:
+    image: docker.redpanda.com/redpandadata/redpanda:v26.3.2
+    container_name: cyberfin-redpanda
+    profiles: ["enterprise"]
+    command:
+      - redpanda
+      - start
+      - --mode=dev-container
+      - --smp=1
+      - --memory=512M
+      - --overprovisioned
+      - --kafka-addr=internal://0.0.0.0:9092,external://0.0.0.0:19092
+      - --advertise-kafka-addr=internal://redpanda:9092,external://localhost:19092
+      - --pandaproxy-addr=internal://0.0.0.0:8082,external://0.0.0.0:18082
+      - --advertise-pandaproxy-addr=internal://redpanda:8082,external://localhost:18082
+    ports:
+      - "19092:19092"
+      - "18082:18082"
+    volumes:
+      - redpanda_data:/var/lib/redpanda/data
+    healthcheck:
+      test: ["CMD-SHELL", "rpk cluster health | grep -q 'Healthy:.*true'"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+    networks:
+      - cyberfin-network
+
+  redpanda-init:
+    image: docker.redpanda.com/redpandadata/redpanda:v26.3.2
+    container_name: cyberfin-redpanda-init
+    profiles: ["enterprise"]
+    depends_on:
+      redpanda:
+        condition: service_healthy
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        rpk topic create cyberfin.transactions.raw cyberfin.cyber.raw cyberfin.alerts.high_risk --brokers=redpanda:9092 || true
+    restart: "no"
+    networks:
+      - cyberfin-network
+
+  neo4j:
+    image: neo4j:5-community
+    container_name: cyberfin-neo4j
+    profiles: ["enterprise"]
+    environment:
+      - NEO4J_AUTH=${NEO4J_USER:-neo4j}/${NEO4J_PASSWORD:-cyberfin_dev_change_me}
+      - NEO4J_server_memory_heap_initial__size=256m
+      - NEO4J_server_memory_heap_max__size=512m
+    ports:
+      - "7474:7474"
+      - "7687:7687"
+    volumes:
+      - neo4j_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:7474 >/dev/null 2>&1 || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 25s
+    restart: unless-stopped
+    networks:
+      - cyberfin-network
+
   postgres:
     image: postgres:16-alpine
     container_name: cyberfin-postgres
-    profiles: ["postgres"]
+    profiles: ["postgres", "enterprise"]
     environment:
       - POSTGRES_DB=${POSTGRES_DB:-cyberfin}
       - POSTGRES_USER=${POSTGRES_USER:-cyberfin}
@@ -101,6 +172,88 @@ services:
     networks:
       - cyberfin-network
 
+  backend-enterprise:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: cyberfin-backend-enterprise
+    profiles: ["enterprise"]
+    command:
+      - sh
+      - -c
+      - python scripts/bootstrap.py && exec python -m uvicorn backend:app --host 0.0.0.0 --port 8000
+    ports:
+      - "8001:8000"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      - DATABASE_URL=postgresql+psycopg://${POSTGRES_USER:-cyberfin}:${POSTGRES_PASSWORD:-cyberfin_dev_change_me}@postgres:5432/${POSTGRES_DB:-cyberfin}
+      - KAFKA_BOOTSTRAP_SERVERS=redpanda:9092
+      - NEO4J_URI=bolt://neo4j:7687
+      - NEO4J_USER=${NEO4J_USER:-neo4j}
+      - NEO4J_PASSWORD=${NEO4J_PASSWORD:-cyberfin_dev_change_me}
+      - USE_NEO4J=true
+      - STREAM_BATCH_SIZE=${STREAM_BATCH_SIZE:-128}
+      - STREAM_FLUSH_MS=${STREAM_FLUSH_MS:-20}
+      - CORS_ORIGINS=${CORS_ORIGINS:-http://localhost:8502,http://127.0.0.1:8502}
+    volumes:
+      - cyberfin_data:/app/data
+      - cyberfin_models:/app/models
+    depends_on:
+      postgres:
+        condition: service_healthy
+      neo4j:
+        condition: service_healthy
+      redpanda-init:
+        condition: service_completed_successfully
+    restart: unless-stopped
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/streaming/metrics', timeout=5)
+      interval: 20s
+      timeout: 10s
+      retries: 5
+      start_period: 90s
+    networks:
+      - cyberfin-network
+
+  dashboard-enterprise:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: cyberfin-dashboard-enterprise
+    profiles: ["enterprise"]
+    command:
+      - streamlit
+      - run
+      - dashboard_enhanced.py
+      - --server.address=0.0.0.0
+      - --server.port=8501
+    ports:
+      - "8502:8501"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      - BACKEND_URL=http://backend-enterprise:8000
+      - USE_NEO4J=true
+      - NEO4J_URI=bolt://neo4j:7687
+      - NEO4J_USER=${NEO4J_USER:-neo4j}
+      - NEO4J_PASSWORD=${NEO4J_PASSWORD:-cyberfin_dev_change_me}
+    volumes:
+      - cyberfin_data:/app/data
+      - cyberfin_models:/app/models
+    depends_on:
+      backend-enterprise:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - cyberfin-network
+
 networks:
   cyberfin-network:
     driver: bridge
@@ -109,3 +262,5 @@ volumes:
   cyberfin_data:
   cyberfin_models:
   postgres_data:
+  neo4j_data:
+  redpanda_data:

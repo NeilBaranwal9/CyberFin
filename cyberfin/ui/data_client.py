@@ -37,6 +37,7 @@ from cyberfin.db.session import create_db_engine, get_database_url, session_scop
 from cyberfin.engine.copilot import EvidenceGroundedCopilot, _deterministic_brief, build_evidence_packet
 from cyberfin.reporting.sar_pdf import build_str_pdf
 from cyberfin.simulator.live_stream import inject_attack
+from cyberfin.streaming.fast_worker import FastBatchWorker
 
 
 def _run_async(coro: Any) -> Any:
@@ -94,6 +95,13 @@ class CyberFinUIClient:
         self._db_override = self._clean_env_override(db_path, "CYBERFIN_DB_PATH")
         self._models_override = self._clean_env_override(models_dir, "CYBERFIN_MODELS_DIR")
         self._state: Optional[PlatformState] = None
+        self._stream_worker: Optional[FastBatchWorker] = None
+
+    @property
+    def stream_worker(self) -> FastBatchWorker:
+        if self._stream_worker is None:
+            self._stream_worker = FastBatchWorker(self.state)
+        return self._stream_worker
 
     @property
     def state(self) -> PlatformState:
@@ -167,18 +175,40 @@ class CyberFinUIClient:
             }
             return counts, self._fallback_latency_percentiles(session, lat)
 
+    def get_streaming_metrics(self) -> Dict[str, Any]:
+        ok, res = self._call_api(self._api_get, "/api/v1/streaming/metrics")
+        if ok:
+            return res
+        return self.stream_worker.metrics_snapshot()
+
+    def run_streaming_burst(self, count: int = 250) -> Dict[str, Any]:
+        ok, res = self._call_api(self._api_post, f"/api/v1/streaming/burst?count={int(count)}", timeout=60.0)
+        if ok:
+            return res
+        return self.stream_worker.run_burst_sync(count=int(count))
+
     def get_dashboard_summary(self) -> Dict[str, Any]:
         ok, res = self._call_api(self._api_get, "/api/v1/dashboard/summary")
         if ok:
-            return res
+            s_met = self.get_streaming_metrics()
+            return {
+                **res,
+                "graph_backend": res.get("graph_backend", s_met.get("graph_backend", "networkx")),
+                "broker_backend": s_met.get("broker_backend", "async_memory"),
+                "peak_tps": float(s_met.get("peak_tps", 0.0)),
+            }
         st = self.state
         metrics = st.load_metrics()
         counts, lat = self._query_summary_counts(st, st.latency_percentiles())
+        s_met = self.stream_worker.metrics_snapshot()
         return {
             **counts,
             "model_version": metrics.get("model_version", "unknown"),
             "model_pr_auc": float(metrics.get("pr_auc", 0.0)),
             "model_roc_auc": float(metrics.get("roc_auc", 0.0)),
+            "graph_backend": getattr(st, "graph_backend", "networkx"),
+            "broker_backend": s_met.get("broker_backend", "async_memory"),
+            "peak_tps": float(s_met.get("peak_tps", 0.0)),
             **lat,
         }
 

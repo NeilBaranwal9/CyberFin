@@ -114,6 +114,35 @@ def _render_injector_panel(client: CyberFinUIClient) -> None:
                     st.session_state["last_injection_result"] = client.inject_attack(typ_key)
                 st.rerun()
         st.markdown('<hr class="ob-divider" style="margin:4px 0;"/>', unsafe_allow_html=True)
+    c_btxt, c_bbtn = st.columns([2.2, 1.3], gap="small")
+    with c_btxt:
+        st.markdown(
+            '<div style="padding:6px 2px;"><div style="font-size:0.81rem;font-weight:500;color:#F4F4F5;">Burst Stress Test</div>'
+            '<div style="font-size:0.72rem;color:#8A8A94;line-height:1.35;">250 mixed txns via vectorized LightGBM worker</div></div>',
+            unsafe_allow_html=True,
+        )
+    with c_bbtn:
+        st.markdown('<div style="height:4px;"></div>', unsafe_allow_html=True)
+        if st.button("Burst 250 Txns", key="inj_btn_burst_250", use_container_width=True):
+            with st.spinner("Scoring 250-tx burst..."):
+                st.session_state["last_burst_result"] = client.run_streaming_burst(count=250)
+            st.rerun()
+
+
+def _render_burst_card() -> None:
+    burst = st.session_state.get("last_burst_result")
+    if not burst:
+        return
+    st.markdown(
+        '<div class="ob-panel" style="border-color:rgba(48,164,108,0.34);background:rgba(48,164,108,0.06);margin-top:8px;">'
+        '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">'
+        f'{render_status_pill("Burst Complete", "healthy", dot=True)}'
+        f'<span class="ob-mono" style="font-size:0.72rem;color:#4CC38A;">{float(burst.get("tps", 0.0)):,.1f} txns/s</span></div>'
+        '<div class="ob-mono" style="font-size:0.72rem;color:#A1A1AA;line-height:1.65;">'
+        f'Processed: <span style="color:#F4F4F5;">{int(burst.get("processed", 0))}</span> · Alerts: <span style="color:#F87171;">{int(burst.get("alerts_caught", 0))}</span><br/>'
+        f'Elapsed: {float(burst.get("elapsed_ms", 0.0)):.1f} ms · Batch p50 {float(burst.get("batch_p50_ms", 0.0)):.1f} ms</div></div>',
+        unsafe_allow_html=True,
+    )
 
 
 def _render_capture_card() -> None:
@@ -157,7 +186,15 @@ def _render_priority_watchlist(accounts_list: list[Dict[str, Any]]) -> None:
 
 def render(client: CyberFinUIClient, summary: Optional[Dict[str, Any]] = None) -> None:
     summary = summary or client.get_dashboard_summary()
-    st.markdown(render_top_command_bar("Live Operations", "Cyber-financial fusion stream and adversarial testing.", mode_label=client.mode_label, model_version=str(summary.get("model_version", "")), p95_latency_ms=float(summary.get("p95_latency_ms", 0.0))), unsafe_allow_html=True)
+    graph_lbl = "Neo4j" if str(summary.get("graph_backend", "")).lower() == "neo4j" else "NetworkX"
+    stream_lbl = "Kafka" if str(summary.get("broker_backend", "")).lower() == "kafka" else "Async Queue"
+    tps_pill_text = f"{float(summary.get('peak_tps', 0.0)):,.0f} TPS"
+    extra_pills = (
+        f'{render_status_pill(graph_lbl, "healthy" if graph_lbl == "Neo4j" else "neutral")}'
+        f'{render_status_pill(stream_lbl, "healthy" if stream_lbl == "Kafka" else "neutral")}'
+        f'{render_status_pill(tps_pill_text, "neutral")}'
+    )
+    st.markdown(render_top_command_bar("Live Operations", "Cyber-financial fusion stream and adversarial testing.", mode_label=client.mode_label, model_version=str(summary.get("model_version", "")), p95_latency_ms=float(summary.get("p95_latency_ms", 0.0)), right_extra_html=extra_pills), unsafe_allow_html=True)
     st.markdown(
         render_kpi_strip([
             {"label": "Accounts", "value": f"{summary['total_accounts']:,}", "sub": f"{summary['frozen_accounts']} frozen"},
@@ -183,5 +220,6 @@ def render(client: CyberFinUIClient, summary: Optional[Dict[str, Any]] = None) -
         st.plotly_chart(build_risk_distribution_chart(accounts_list), use_container_width=True, config=PLOTLY_CONFIG)
     with col_right:
         _render_injector_panel(client)
+        _render_burst_card()
         _render_capture_card()
         _render_priority_watchlist(accounts_list)

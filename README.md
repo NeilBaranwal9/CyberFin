@@ -22,17 +22,19 @@ Aligned with multi-layer banking AML patterns (RBI MuleHunter.AI-style fusion, I
 
 ```mermaid
 flowchart LR
-    Sim["Adversarial Simulator & Live Attack Injector (5 Typologies + Hard Negatives)"] --> API["FastAPI v1 + WebSocket /ws/live-feed (backend.py)"]
-    API --> DB[("SQLAlchemy 2.0 DB: SQLite data/cyberfin.db or PostgreSQL")]
-    API --> L1["Layer 1: 22 Point-in-Time Features & 13 Weighted AML Rules"]
-    L1 --> L2["Layer 2: Heterogeneous Entity Graph, Louvain Rings, Wash Cycles & PyTorch GraphSAGE"]
-    L1 --> L3["Layer 3: Decoupled LightGBM (28 Features) + Platt Calibration + Top-6 SHAP"]
-    L2 --> Fuse["Hybrid Risk Fusion (0-100) -> ALLOW / CHALLENGE / HOLD / BLOCK"]
-    L3 --> Fuse
-    Fuse --> DB
-    Fuse --> L4["Layer 4: Evidence-Grounded Gemini Copilot (google-genai + Deterministic Fallback)"]
+    Sim["Adversarial Simulator, Load Test & Live Burst"] --> Stream["Kafka / Redpanda (aiokafka) or InMemoryAsyncBroker"]
+    Stream --> Worker["FastBatchWorker: O(1) Sliding Windows + Vectorized LightGBM (batch=128) + Flagged SHAP"]
+    Sim --> API["FastAPI v1 + WebSocket /ws/live-feed (backend.py)"]
+    API --> Stream
+    API --> DB[("SQLAlchemy 2.0: SQLite WAL or PostgreSQL 16")]
+    Worker --> DB
+    Worker --> Alerts["topic: cyberfin.alerts.high_risk + WS broadcast"]
+    DB --> Graph["Dual-Backend Graph: Neo4j 5 (Cypher UNWIND) or NetworkX + PyTorch GraphSAGE"]
+    Graph --> Fuse["Hybrid Risk Fusion (0-100) -> ALLOW / CHALLENGE / HOLD / BLOCK"]
+    Worker --> Fuse
+    Fuse --> L4["Layer 4: Evidence-Grounded Gemini Copilot (google-genai + Fallback)"]
     L4 --> PDF["FIU-IND FINnet 2.0 STR PDF (reportlab) + JSON/CSV Bundles"]
-    DB --> UI["Obsidian Intelligence Terminal (6 Views, PyVis Inline Graph, Plotly SHAP)"]
+    DB --> UI["Obsidian Intelligence Terminal (6 Views, Live Telemetry, Burst 250 Txns)"]
     API --> UI
 ```
 
@@ -64,8 +66,8 @@ flowchart LR
 | **Repowise Average Health** (`--counts everything`, `75` files) | **9.50 / 10.0** (production average: **9.45 / 10.0**, `59` files) |
 | **Repowise Hotspot Health** (`--counts everything`) | **9.23 / 10.0** (`structure_hotspot`: **0.17**, `maintainability_hotspot`: **9.84**, `performance_hotspot`: **10.00**) |
 | **Files Below 9.0 / 10.0** | **4** (worst performer: `7.48`, `detection_engine.py`, shifted by relative git change-entropy percentile after deleting 14 legacy Python files) |
-| **Static Anti-Hardcoding Audit** (`scripts/audit_codebase.py`) | **0 issues** (`60` source Python files, `requirements.txt`, `README.md`) |
-| **Full Automated Test Suite** (`pytest tests/ -v --tb=short`) | **113 passed** (legacy, regression, DB, ML, E2E API, Streamlit `AppTest`) |
+| **Static Anti-Hardcoding Audit** (`scripts/audit_codebase.py`) | **0 issues** (`68` source Python files, `requirements.txt`, `README.md`) |
+| **Full Automated Test Suite** (`pytest tests/ -v --tb=short`) | **120 passed, 1 skipped** (legacy, regression, DB, ML, Neo4j/GNN, streaming, E2E API, Streamlit `AppTest`) |
 
 ---
 
@@ -106,6 +108,20 @@ flowchart LR
 | Full E2E Transaction Ingest | **1,393.57 ms** | **1,534.73 ms** | **2,446.21 ms** | Includes SQLite write + full ecosystem reload |
 | Graph Rings & Wash-Loop Detection | **419.34 ms** | — | — | `5` Louvain/shared-infra rings, `3` circular cycles |
 | FIU-IND STR PDF Export (`ACC_000678`) | **55.98 ms** | — | — | `9,035 bytes`, valid `%PDF` header |
+
+### High-Throughput Streaming Load Test (`scripts/load_test.py` -> [`docs/LOAD_TEST_RESULTS.json`](docs/LOAD_TEST_RESULTS.json))
+Real end-to-end HTTP load test (`3,000` mixed benign & attack txns, `concurrency=16`, `batch_size=50`, isolated SQLite WAL copy — zero stubbed scoring; every row ran through O(1) sliding windows, vectorized LightGBM batch inference, deterministic rules, cached Graph/GNN scoring, vectorized SHAP on flagged `>= 50`, and bulk SQLAlchemy Core commit):
+
+| Metric | Verified Value |
+|---|---|
+| HTTP Ingest TPS (`200` single + `2,800` batched) | **1,729.18 txns/sec** (`0.0%` errors) |
+| HTTP Latency (`p50` / `p95` / `p99`) | **72.45 ms** / **236.10 ms** / **470.05 ms** |
+| **End-to-End Sustained Drain TPS** (HTTP → DB commit) | **672.82 txns/sec** (`4.4588 s` total, `lag=0`) |
+| Peak Worker TPS | **918.05 txns/sec** (`current_tps` `845.73`) |
+| Micro-Batch Latency (`batch_size=128`, `p50` / `p95`) | **47.44 ms** / **218.36 ms** |
+| Persisted Transactions / Assessments / Alerts | **+3,000** / **+3,000** / **268** high-risk alerts |
+
+Interactive load testing: `locust -f locustfile.py --host http://localhost:8000`
 
 ### Live Attack Injection Benchmarks (5 Typologies)
 | Typology | Events | Max Risk Score | Cases Created | E2E Time | Top 3 SHAP Drivers |
@@ -154,11 +170,15 @@ Platform launchers:
 
 ### Option B — One-Command Docker Compose
 ```bash
-# Default SQLite mode (zero external DB required)
+# Default SQLite + InMemoryAsyncBroker + NetworkX (zero external setup)
 docker compose up --build
 
-# Optional enterprise PostgreSQL profile
+# Optional PostgreSQL only
 docker compose --profile postgres up --build
+
+# Full Enterprise Stack: Redpanda (Kafka API) + Neo4j 5 + PostgreSQL 16
+# (backend-enterprise: http://localhost:8001, dashboard-enterprise: http://localhost:8502)
+docker compose --profile enterprise up --build
 ```
 Set optional `GEMINI_API_KEY` (and `GEMINI_MODEL=gemini-2.5-flash`) in `.env` copied from `.env.example`. When unset, the platform runs cleanly in deterministic evidence-grounded fallback mode.
 
@@ -179,6 +199,10 @@ Set optional `GEMINI_API_KEY` (and `GEMINI_MODEL=gemini-2.5-flash`) in `.env` co
 | Method | Endpoint | Purpose |
 |---|---|---|
 | `POST` | `/api/v1/ingest/transaction` | Persist, score in real time, auto-open case (`>=70`), broadcast WS |
+| `POST` | `/api/v1/ingest/stream` | High-throughput async single-tx publish (`202 Accepted`) to Kafka / async broker |
+| `POST` | `/api/v1/ingest/stream/batch` | Async batch publish (`1..100` txns, `202 Accepted`) |
+| `GET` | `/api/v1/streaming/metrics` | Live `broker_backend`, `graph_backend`, TPS, lag & batch latencies |
+| `POST` | `/api/v1/streaming/burst` | Run real mixed benign/attack burst (`count=10..2000`) through micro-batch worker |
 | `POST` | `/api/v1/ingest/cyber` | Persist cyber anomaly, re-score entity, broadcast WS |
 | `WS` | `/ws/live-feed` | Multi-client real-time scored event & alert stream |
 | `POST` | `/api/v1/simulator/start` · `/stop` | Background live stream runner controls |
@@ -214,15 +238,19 @@ CyberFin/
 │   ├── db/                        # init_db.py, models.py, session.py (SQLAlchemy 2.0, 9 tables)
 │   ├── simulator/                 # constants.py, ecosystem.py, live_stream.py
 │   ├── engine/                    # features, rules, graph_engine, gnn_model, ml_pipeline, scorer, copilot
-│   ├── api/                       # 7 FastAPI routers, schemas.py, state.py, ws_manager.py
+│   ├── graph/                     # neo4j_store.py (Neo4j 5 UNWIND sync, Cypher AML queries & fallback)
+│   ├── streaming/                 # broker.py (aiokafka/Redpanda + async queue), fast_worker.py (O(1) batch scorer)
+│   ├── api/                       # 8 FastAPI routers (incl. routes_stream.py), schemas.py, state.py, ws_manager.py
 │   ├── reporting/                 # sar_pdf.py (pure-Python reportlab FIU-IND STR PDF)
 │   └── ui/                        # theme, components, formatters, data_client, charts, graph_view, views/
 │       └── views/                 # live_ops, case_queue, entity_360, graph_explorer, ml_governance, audit_log
 ├── repositories/                  # accounts_repository.py (unified SQLAlchemy repo for legacy APIs/tests)
 ├── models/                        # cyberfin_gnn.pt, cyberfin_lgbm.joblib, metrics.json
-├── scripts/                       # bootstrap.py, benchmark.py, audit_codebase.py
-├── tests/                         # Legacy suites + regression/ + DB + ML + E2E API + Streamlit AppTest
+├── scripts/                       # bootstrap.py, benchmark.py, load_test.py, audit_codebase.py
+├── locustfile.py                  # Interactive Locust load-testing profile
+├── tests/                         # Legacy suites + regression/ + DB + ML + Neo4j/GNN + streaming + E2E + AppTest
 ├── docs/BENCHMARK_RESULTS.json    # Latest verified isolated benchmark snapshot
+├── docs/LOAD_TEST_RESULTS.json    # Verified 3,000-tx HTTP + micro-batch streaming load test results
 ├── docs/assets/cyberfin-demo.gif  # Inline auto-playing 24s README demo GIF
 ├── brag-output/                   # Poster, brief & reproducible Hyperframes composition
 ├── api_models.py                  # Pydantic schemas imported by backend.py legacy routes
@@ -238,7 +266,7 @@ CyberFin/
 ├── transactions.csv               # Regenerable legacy CSV schema (required by tests/test_data_generator.py)
 ├── a_transactions.csv             # Regenerable legacy CSV schema (exported by data_generator.py)
 ├── Dockerfile                     # Python 3.11-slim, non-root, CPU PyTorch, libgomp1, pure-Python healthcheck
-├── docker-compose.yml             # Backend + Dashboard + optional postgres profile
+├── docker-compose.yml             # Default + postgres + enterprise (Redpanda + Neo4j 5 + Postgres 16)
 ├── start_cyberfin.ps1             # Cross-platform launcher (Windows PowerShell)
 ├── start_cyberfin.sh              # Cross-platform launcher (macOS / Linux)
 ├── run_backend.bat                # Windows backend launcher
@@ -258,8 +286,9 @@ CyberFin/
 python scripts/audit_codebase.py     # Hard gate: 0 hardcoded IDs, legacy SDKs, stubs, or secret prints
 python scripts/bootstrap.py          # Idempotent DB seed + ML artifact bootstrap
 python scripts/benchmark.py          # Isolated temp-DB latency, ML, ring, injector & PDF benchmark
-repowise health --recompute          # Code-health gate: 9.50 average / 9.23 hotspot (75 files)
-pytest tests/ -v --tb=short          # Full suite: 113 passed
+python scripts/load_test.py          # Isolated 3,000-tx HTTP streaming load test (672.82 E2E TPS)
+repowise health --recompute          # Code-health gate (average & hotspot > 9.0 / 10)
+pytest tests/ -v --tb=short          # Full suite: 120 passed, 1 skipped (live Neo4j opt-in)
 ```
 
 GitHub Actions (`.github/workflows/ci.yml`) runs the audit gate, fresh-clone bootstrap, and full `pytest` suite automatically on push and pull requests against Python 3.11.
