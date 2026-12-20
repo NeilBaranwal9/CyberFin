@@ -1,0 +1,38 @@
+{
+  "measured_at": "2026-12-20T05:46:36.175473+00:00",
+  "environment": {
+    "python": "3.13.2",
+    "db_mode": "isolated_sqlite_wal_copy"
+  },
+  "concurrency": 16,
+  "http_batch_size": 50,
+  "total_txns_requested": 3000,
+  "total_txns_accepted": 3000,
+  "single_endpoint_txns": 200,
+  "batch_endpoint_txns": 2800,
+  "http_errors": 0,
+  "error_rate_pct": 0.0,
+  "http_ingest_elapsed_s": 1.7349,
+  "http_ingest_tps": 1729.18,
+  "http_p50_ms": 72.45,
+  "http_p95_ms": 236.1,
+  "http_p99_ms": 470.05,
+  "e2e_drain_elapsed_s": 4.4588,
+  "e2e_sustained_drain_tps": 672.82,
+  "streaming_metrics": {
+    "broker_backend": "async_memory",
+    "graph_backend": "networkx",
+    "worker_running": true,
+    "stream_ingested_total": 3000,
+    "stream_processed_total": 3000,
+    "alerts_emitted_total": 268,
+    "current_tps": 845.73,
+    "peak_tps": 918.05,
+    "consumer_lag": 0,
+    "batch_p50_ms": 47.436,
+    "batch_p95_ms": 218.359,
+    "batch_size": 128
+  },
+  "persisted_transactions_delta": 3000,
+  "persisted_assessments_delta": 3000
+}

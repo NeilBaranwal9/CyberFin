@@ -5,6 +5,7 @@ import json
 import logging
 import os
 import time
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List
@@ -26,6 +27,7 @@ from cyberfin.api import (
     routes_ml,
     routes_reports,
     routes_simulator,
+    routes_stream,
 )
 from detection_engine_neo4j import CyberFinDetectorNeo4j
 from neo4j_service import get_neo4j_service
@@ -38,8 +40,19 @@ BASE_DIR = Path(__file__).resolve().parent
 CYBER_CSV = BASE_DIR / "cyber_events.csv"
 TXN_CSV = BASE_DIR / "transactions.csv"
 
-app = FastAPI(title="CyberFin Fusion V2 - Real-Time AML & Mule Detection API", version="2.1.0")
+@asynccontextmanager
+async def _lifespan(_app: FastAPI):
+    worker = routes_stream.get_stream_worker()
+    await worker.start()
+    try:
+        yield
+    finally:
+        await worker.stop()
+
+
+app = FastAPI(title="CyberFin Fusion V2 - Real-Time AML & Mule Detection API", version="2.1.0", lifespan=_lifespan)
 app.include_router(routes_ingest.router)
+app.include_router(routes_stream.router)
 app.include_router(routes_simulator.router)
 app.include_router(routes_accounts.router)
 app.include_router(routes_graph.router)
